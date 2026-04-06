@@ -40,6 +40,13 @@ class MicroRabbitServiceProvider extends ServiceProvider
             $this->publishes([
                 __DIR__ . '/../config/micro-rabbitmq.php' => config_path('micro-rabbitmq.php'),
             ], 'micro-rabbitmq-config');
+
+        }
+        if ($this->app->runningInConsole()) {
+            $this->commands([
+                \Azizdev\MicroRabbit\Console\CacheEventsCommand::class,
+                \Azizdev\MicroRabbit\Console\ConsumeCommand::class,
+            ]);
         }
     }
 }

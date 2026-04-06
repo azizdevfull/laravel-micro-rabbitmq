@@ -17,21 +17,20 @@ class Publisher
      *
      * @param string $routingKey (masalan: 'order.created')
      * @param array $payload (Yuborilayotgan data)
+     * @param string|null $exchange (Maxsus Exchange nomi, kiritilmasa configdan oladi)
      */
-    public function publish(string $routingKey, array $payload): void
+    public function publish(string $routingKey, array $payload, ?string $exchange = null): void
     {
         $channel = $this->connection->connect();
 
-        $exchange = config('micro-rabbitmq.exchange.name');
+        // Agar dasturchi maxsus Exchange bersa shuni ishlatamiz, bo'lmasa default
+        $targetExchange = $exchange ?? config('micro-rabbitmq.exchange.name');
         $exchangeType = config('micro-rabbitmq.exchange.type');
 
-        // Arxitektura qoidasi: Dasturchi Exchange ni qo'lda yaratmasligi uchun 
-        // paket o'zi uni avtomatik tekshiradi va yaratadi.
-        $channel->exchange_declare($exchange, $exchangeType, false, true, false);
+        $channel->exchange_declare($targetExchange, $exchangeType, false, true, false);
 
-        // Standartlashtirilgan JSON Payload (Metadata bilan)
         $messageBody = json_encode([
-            'id' => Str::uuid()->toString(),
+            'id' => (string) Str::uuid(),
             'event' => $routingKey,
             'data' => $payload,
             'timestamp' => now()->toIso8601String(),
@@ -39,10 +38,9 @@ class Publisher
 
         $message = new AMQPMessage($messageBody, [
             'content_type' => 'application/json',
-            // Xabar server o'chib yonsa ham saqlanib qolishi uchun:
             'delivery_mode' => AMQPMessage::DELIVERY_MODE_PERSISTENT
         ]);
 
-        $channel->basic_publish($message, $exchange, $routingKey);
+        $channel->basic_publish($message, $targetExchange, $routingKey);
     }
 }
