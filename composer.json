@@ -1,0 +1,51 @@
+{
+    "name": "azizdevfull/laravel-micro-rabbitmq",
+    "description": "High-performance Microservice Event Bus (Pub/Sub) for Laravel using RabbitMQ.",
+    "keywords": [
+        "laravel",
+        "rabbitmq",
+        "microservices",
+        "event-bus",
+        "pub-sub"
+    ],
+    "license": "MIT",
+    "authors": [
+        {
+            "name": "Azizbek",
+            "email": "aziz16110904@gmail.com",
+            "role": "Developer"
+        }
+    ],
+    "require": {
+        "php": "^8.2",
+        "illuminate/support": "^10.0|^11.0|^12.0|^13.0",
+        "illuminate/console": "^10.0|^11.0|^12.0|^13.0",
+        "php-amqplib/php-amqplib": "^3.6"
+    },
+    "require-dev": {
+        "orchestra/testbench": "^8.0|^9.0|^10.0|^11.0",
+        "phpunit/phpunit": "^10.0|^11.0|^12.0"
+    },
+    "autoload": {
+        "psr-4": {
+            "Azizdev\\MicroRabbit\\": "src/"
+        }
+    },
+    "autoload-dev": {
+        "psr-4": {
+            "Azizdev\\MicroRabbit\\Tests\\": "tests/"
+        }
+    },
+    "extra": {
+        "laravel": {
+            "providers": [
+                "Azizdev\\MicroRabbit\\MicroRabbitServiceProvider"
+            ],
+            "aliases": {
+                "MicroRabbit": "Azizdev\\MicroRabbit\\Facades\\MicroRabbit"
+            }
+        }
+    },
+    "minimum-stability": "stable",
+    "prefer-stable": true
+}
