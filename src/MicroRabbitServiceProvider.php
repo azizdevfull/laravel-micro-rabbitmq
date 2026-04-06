@@ -46,6 +46,7 @@ class MicroRabbitServiceProvider extends ServiceProvider
             $this->commands([
                 \Azizdev\MicroRabbit\Console\CacheEventsCommand::class,
                 \Azizdev\MicroRabbit\Console\ConsumeCommand::class,
+                \Azizdev\MicroRabbit\Console\RetryCommand::class,
             ]);
         }
     }
