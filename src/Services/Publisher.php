@@ -36,7 +36,7 @@ class Publisher
         ]);
 
         $channel->basic_publish($message, $targetExchange, $routingKey);
-        $this->connection->close();
+        // $this->connection->close();
     }
 
     /**
@@ -90,7 +90,7 @@ class Publisher
             $channel->wait(null, false, $timeout);
         }
 
-        $this->connection->close();
+        // $this->connection->close();
         return $response;
     }
 }

@@ -181,6 +181,6 @@ class Consumer
         }
 
         echo "\n [✓] Worker xavfsiz tarzda o'chirildi.\n";
-        $this->connection->close();
+        // $this->connection->close();
     }
 }
