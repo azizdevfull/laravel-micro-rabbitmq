@@ -98,9 +98,18 @@ class Consumer
         foreach ($callbacks as $queue => $routes) {
             $callback = function (AMQPMessage $msg) use ($routes, $channel, $queue) {
                 $payload = json_decode($msg->body, true);
-
-                // RabbitMQ tashqi marshrutni o'zgartirsa ham, asl Event nomini xatning ichidan (JSON dan) olamiz!
                 $routingKey = $payload['event'] ?? $msg->getRoutingKey();
+
+                // 1. XATNING PASPORTINI OLAMIZ (Agar ID yo'q bo'lsa, xat tana qismini hash qilamiz)
+                $messageId = $payload['id'] ?? md5($msg->body);
+                $cacheKey = 'micro_rabbit_msg_' . $messageId;
+
+                // 2. QOROVUL TEKSHIRUVI (Dublikatni qaytarish)
+                if (\Illuminate\Support\Facades\Cache::has($cacheKey)) {
+                    $msg->ack(); // RabbitMQ ga "ishlab bo'ldim" deb aldaymiz, aslida o'qimaymiz!
+                    echo "[\033[36m" . now()->format('Y-m-d H:i:s') . "\033[0m] Skipped:    {$routingKey} - Dublikat ushlandi! (ID: {$messageId})\n";
+                    return; // Jarayonni shu yerdan to'xtatamiz!
+                }
 
                 if (isset($routes[$routingKey])) {
                     $handlerClass = $routes[$routingKey];
@@ -108,26 +117,28 @@ class Consumer
 
                     try {
                         $handler = app()->make($handlerClass);
-
-                        // Action/Job dan qaytgan natijani olamiz
                         $result = $handler->handle($payload['data'] ?? []);
 
-                        // RPC MANTIG'I: Agar yuboruvchi javob kutayotgan bo'lsa (reply_to mavjud)
+                        // RPC: Javobni egasiga qaytarish (agar so'ralgan bo'lsa)
                         if ($msg->has('reply_to') && $msg->has('correlation_id')) {
                             $replyMessage = new AMQPMessage(json_encode(['data' => $result]), [
                                 'correlation_id' => $msg->get('correlation_id'),
                                 'content_type' => 'application/json'
                             ]);
-                            // Javobni egasiga to'g'ridan-to'g'ri qaytarib otamiz
                             $channel->basic_publish($replyMessage, '', $msg->get('reply_to'));
                         }
 
                         $msg->ack();
+
+                        // 3. ISH BITDI - PASPORTNI DAFTARGA YOZAMIZ (Masalan 24 soatga)
+                        // Faqat muvaffaqiyatli ishlasagina yoziladi, xato qilsa Retry imkoni qolishi uchun yozilmaydi!
+                        \Illuminate\Support\Facades\Cache::put($cacheKey, true, 86400);
+
                         echo "[\033[32m" . now()->format('Y-m-d H:i:s') . "\033[0m] Processed:  {$routingKey}\n";
 
                     } catch (\Throwable $e) {
 
-                        // XATOLIK BO'LDI - DELAYED RETRY MANTIG'I
+                        // DELAYED RETRY MANTIG'I (Bu qism o'zgarishsiz qoladi...)
                         $headers = [];
                         if ($msg->has('application_headers')) {
                             $appHeaders = $msg->get('application_headers');
@@ -147,7 +158,6 @@ class Consumer
                                 'application_headers' => $cleanHeaders
                             ];
 
-                            // Agar RPC xati xatoga tushsa, uni ham saqlab qolamiz!
                             if ($msg->has('reply_to'))
                                 $properties['reply_to'] = $msg->get('reply_to');
                             if ($msg->has('correlation_id'))
