@@ -4,7 +4,7 @@ namespace Azizdev\MicroRabbit\Services;
 
 use PhpAmqpLib\Message\AMQPMessage;
 use Illuminate\Support\Str;
-
+use Illuminate\Support\Facades\Context;
 class Publisher
 {
     public function __construct(protected RabbitMQConnection $connection)
@@ -23,8 +23,13 @@ class Publisher
 
         $channel->exchange_declare($targetExchange, $exchangeType, false, true, false);
 
+        // 1. Zanjir ID sini topamiz yoki yangi yaratamiz
+        $traceId = Context::get('trace_id') ?? (string) Str::uuid();
+        Context::add('trace_id', $traceId); // O'zimizning loglarga ham tushishi uchun
+
         $messageBody = json_encode([
             'id' => (string) Str::uuid(),
+            'trace_id' => $traceId, // 🛡 GLOBAL PASPORT QO'SHILDI
             'event' => $routingKey,
             'data' => $payload,
             'timestamp' => now()->toIso8601String(),

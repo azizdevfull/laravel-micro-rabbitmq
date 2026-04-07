@@ -6,7 +6,7 @@ use PhpAmqpLib\Message\AMQPMessage;
 use PhpAmqpLib\Wire\AMQPTable;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\App;
-
+use Illuminate\Support\Facades\Context;
 class Consumer
 {
     protected bool $isConsuming = true;
@@ -99,6 +99,10 @@ class Consumer
             $callback = function (AMQPMessage $msg) use ($routes, $channel, $queue) {
                 $payload = json_decode($msg->body, true);
                 $routingKey = $payload['event'] ?? $msg->getRoutingKey();
+
+                // 1. ZANJIR PASPORTINI OLAMIZ VA LARAVELGA TANITAMIZ
+                $traceId = $payload['trace_id'] ?? (string) \Illuminate\Support\Str::uuid();
+                Context::add('trace_id', $traceId);
 
                 // 1. XATNING PASPORTINI OLAMIZ (Agar ID yo'q bo'lsa, xat tana qismini hash qilamiz)
                 $messageId = $payload['id'] ?? md5($msg->body);
@@ -196,6 +200,8 @@ class Consumer
                 } else {
                     $msg->ack();
                 }
+                // 2. ISH BITDI - LARAVEL XOTIRASINI TOZALAYMIZ (Keyingi xat uchun)
+                Context::forget('trace_id');
             };
 
             $channel->basic_qos(null, 1, null);
