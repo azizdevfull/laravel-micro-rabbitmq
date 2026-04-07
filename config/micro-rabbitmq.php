@@ -11,6 +11,20 @@ return [
 
     'exchange' => [
         'name' => env('MICRO_RABBITMQ_EXCHANGE', 'micro_events'),
-        'type' => 'topic', // Topic arxitekturasi mikroservislar uchun Best Practice
+        'type' => env('MICRO_RABBITMQ_EXCHANGE_TYPE', 'topic'),
     ],
-];  
+
+    // TIZIMDAGI BARCHA QO'SHIMCHA IMKONIYATLARNI BOSHQARISH
+    'features' => [
+        'idempotency' => env('MICRO_RABBITMQ_IDEMPOTENCY', true), // Dublikat himoyasi
+        'tracing' => env('MICRO_RABBITMQ_TRACING', true),     // Trace ID zanjiri
+        // 'outbox'   => env('MICRO_RABBITMQ_OUTBOX', false),     // Kelajak uchun
+    ],
+
+    // DEFAULT RETRY (QAYTA URINISH) SOZLAMALARI
+    'retry' => [
+        'enabled' => env('MICRO_RABBITMQ_RETRY_ENABLED', true), // Global yoqish/o'chirish
+        'max_attempts' => env('MICRO_RABBITMQ_MAX_ATTEMPTS', 3),     // Necha marta?
+        'delay_ms' => env('MICRO_RABBITMQ_RETRY_DELAY', 10000),  // Necha soniya kutsin?
+    ]
+];
