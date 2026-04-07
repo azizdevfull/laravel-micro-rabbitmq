@@ -2,18 +2,19 @@
 
 namespace Azizdev\MicroRabbit\Console;
 
-use Illuminate\Console\Command;
 use Azizdev\MicroRabbit\Services\Retrier;
+use Illuminate\Console\Command;
 
 class RetryCommand extends Command
 {
     protected $signature = 'micro:retry {queue? : Qaysi navbatdagi xatolarni qaytarish kerak}';
+
     protected $description = 'Dead Letter Exchange (qabriston) dagi xatlarni qayta ishlash uchun asosiy navbatga qaytarish';
 
     public function handle(Retrier $retrier): int
     {
-        $targetQueue = $this->argument('queue') ?? env('MICRO_RABBITMQ_QUEUE', config('app.name') . '_queue');
-        $failedQueue = $targetQueue . '_failed';
+        $targetQueue = $this->argument('queue') ?? env('MICRO_RABBITMQ_QUEUE', config('app.name').'_queue');
+        $failedQueue = $targetQueue.'_failed';
 
         $this->info("Kutilmoqda... Navbat: {$failedQueue}");
 
@@ -28,7 +29,8 @@ class RetryCommand extends Command
             }
 
         } catch (\Exception $e) {
-            $this->error("Xatolik: " . $e->getMessage());
+            $this->error('Xatolik: '.$e->getMessage());
+
             return self::FAILURE;
         }
 

@@ -11,6 +11,5 @@ class ConsumeEvent
         public string $routingKey,
         public ?string $exchange = null,
         public ?string $queue = null
-    ) {
-    }
+    ) {}
 }
