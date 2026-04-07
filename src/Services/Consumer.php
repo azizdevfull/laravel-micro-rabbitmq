@@ -117,6 +117,24 @@ class Consumer
 
                     try {
                         $handler = app()->make($handlerClass);
+                        // 🛡 BOJXONA NAZORATI (Payload Validation)
+                        if (method_exists($handler, 'rules')) {
+                            $validator = \Illuminate\Support\Facades\Validator::make(
+                                $payload['data'] ?? [],
+                                $handler->rules()
+                            );
+
+                            if ($validator->fails()) {
+                                $msg->nack(false); // To'g'ridan-to'g'ri Qabristonga otamiz! (Kutish zaliga kirmaydi)
+
+                                $errorList = json_encode($validator->errors()->messages());
+                                echo "[\033[31m" . now()->format('Y-m-d H:i:s') . "\033[0m] Invalid:    {$routingKey} - Qoidabuzar Data! -> {$errorList}\n";
+                                Log::warning("MicroRabbit Validation Failed [{$routingKey}]: {$errorList}");
+                                return; // Jarayonni shu yerda to'xtatamiz
+                            }
+                        }
+
+                        // Agar bojxonadan o'tsa (yoki rules yozilmagan bo'lsa), odatdagidek ishlashni davom etadi
                         $result = $handler->handle($payload['data'] ?? []);
 
                         // RPC: Javobni egasiga qaytarish (agar so'ralgan bo'lsa)
