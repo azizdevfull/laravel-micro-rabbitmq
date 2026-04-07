@@ -7,6 +7,7 @@ return [
         'user' => env('MICRO_RABBITMQ_USER', 'guest'),
         'password' => env('MICRO_RABBITMQ_PASSWORD', 'guest'),
         'vhost' => env('MICRO_RABBITMQ_VHOST', '/'),
+        'heartbeat' => env('MICRO_RABBITMQ_HEARTBEAT', 30),
     ],
 
     'exchange' => [

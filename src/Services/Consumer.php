@@ -87,7 +87,8 @@ class Consumer
         if (extension_loaded('pcntl')) {
             pcntl_async_signals(true);
             $shutdownHandler = function () {
-                $this->isConsuming = false; };
+                $this->isConsuming = false;
+            };
             pcntl_signal(SIGINT, $shutdownHandler);
             pcntl_signal(SIGTERM, $shutdownHandler);
         }
