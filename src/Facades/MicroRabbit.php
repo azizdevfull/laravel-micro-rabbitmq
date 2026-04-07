@@ -2,12 +2,14 @@
 
 namespace Azizdev\MicroRabbit\Facades;
 
+use Azizdev\MicroRabbit\Services\Publisher;
 use Azizdev\MicroRabbit\Testing\MicroRabbitFake;
 use Illuminate\Support\Facades\Facade;
 
 /**
  * @method static void publish(string $routingKey, array $payload)
- * @see \Azizdev\MicroRabbit\Services\Publisher
+ *
+ * @see Publisher
  */
 class MicroRabbit extends Facade
 {
@@ -18,13 +20,14 @@ class MicroRabbit extends Facade
     {
         return 'micro-rabbit';
     }
+
     /**
      * RabbitMQ o'rniga soxta (Fake) obyektni almashtirish
      * Bu faqat test muhitida (Pest / PHPUnit) ishlaydi!
      */
     public static function fake()
     {
-        $fake = new MicroRabbitFake();
+        $fake = new MicroRabbitFake;
 
         // Laravel'ning asosiy konteynerida yozuvni almashtiramiz
         static::swap($fake);

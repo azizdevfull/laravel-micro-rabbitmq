@@ -31,5 +31,5 @@ return [
         'enabled' => env('MICRO_RABBITMQ_RETRY_ENABLED', true), // Global yoqish/o'chirish
         'max_attempts' => env('MICRO_RABBITMQ_MAX_ATTEMPTS', 3),     // Necha marta?
         'delay_ms' => env('MICRO_RABBITMQ_RETRY_DELAY', 10000),  // Necha soniya kutsin?
-    ]
+    ],
 ];

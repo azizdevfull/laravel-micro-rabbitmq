@@ -2,15 +2,15 @@
 
 namespace Azizdev\MicroRabbit\Services;
 
+use Azizdev\MicroRabbit\Models\MicroOutbox;
+use Illuminate\Support\Facades\Context;
+use Illuminate\Support\Str;
 use PhpAmqpLib\Exception\AMQPTimeoutException;
 use PhpAmqpLib\Message\AMQPMessage;
-use Illuminate\Support\Str;
-use Illuminate\Support\Facades\Context;
+
 class Publisher
 {
-    public function __construct(protected RabbitMQConnection $connection)
-    {
-    }
+    public function __construct(protected RabbitMQConnection $connection) {}
 
     /**
      * Odatdagi "Xatni otib unutish" (Asinxron Pub/Sub)
@@ -32,11 +32,12 @@ class Publisher
 
         // === 🛡 OUTBOX PATTERN: XATNI BAZAGA YOZAMIZ VA TO'XTATAMIZ ===
         if (config('micro-rabbitmq.features.outbox.enabled', false)) {
-            \Azizdev\MicroRabbit\Models\MicroOutbox::create([
+            MicroOutbox::create([
                 'exchange' => $targetExchange,
                 'routing_key' => $routingKey,
-                'payload' => json_decode($messageBody, true)
+                'payload' => json_decode($messageBody, true),
             ]);
+
             return; // 🛑 Baza bilan ish bitdi. RabbitMQ ga shu joyda otmaymiz!
         }
 
@@ -47,7 +48,7 @@ class Publisher
 
         $message = new AMQPMessage($messageBody, [
             'content_type' => 'application/json',
-            'delivery_mode' => AMQPMessage::DELIVERY_MODE_PERSISTENT
+            'delivery_mode' => AMQPMessage::DELIVERY_MODE_PERSISTENT,
         ]);
 
         $channel->basic_publish($message, $targetExchange, $routingKey);
@@ -55,10 +56,11 @@ class Publisher
 
     /**
      * RPC: Xat jo'natib, boshqa servisdan darhol javob kutish (Sinxron)
+     *
      * * @param string $routingKey Xabar yuboriladigan manzil
-     * @param array $payload Yuboriladigan ma'lumot
-     * @param string|null $exchange Qaysi Exchange ga
-     * @param int $timeout Necha soniya javob kutish kerak? (Default: 5 soniya)
+     * @param  array  $payload  Yuboriladigan ma'lumot
+     * @param  string|null  $exchange  Qaysi Exchange ga
+     * @param  int  $timeout  Necha soniya javob kutish kerak? (Default: 5 soniya)
      * @return mixed Qaytarilgan javob
      */
     public function request(string $routingKey, array $payload, int $timeoutSeconds = 5)
@@ -66,15 +68,15 @@ class Publisher
         $channel = $this->connection->connect();
 
         $response = null;
-        $correlationId = (string) \Illuminate\Support\Str::uuid();
+        $correlationId = (string) Str::uuid();
 
         // 1. Vaqtinchalik navbat (Reply Queue) ochamiz
-        list($replyQueue, , ) = $channel->queue_declare('', false, false, true, false);
+        [$replyQueue] = $channel->queue_declare('', false, false, true, false);
 
         // 2. Javob kelganda ishlaydigan mantiq
         $callback = function (AMQPMessage $msg) use (&$response, $correlationId) {
             if ($msg->get('correlation_id') === $correlationId) {
-                $response = json_decode($msg->body, true);
+                $response = json_decode($msg->getBody(), true);
             }
         };
 
@@ -84,11 +86,11 @@ class Publisher
         $targetExchange = config('micro-rabbitmq.exchange.name', 'micro_events');
 
         // Tracing ID ni qo'shamiz (boyagi zanjir uchun)
-        $traceId = \Illuminate\Support\Facades\Context::get('trace_id') ?? (string) \Illuminate\Support\Str::uuid();
-        \Illuminate\Support\Facades\Context::add('trace_id', $traceId);
+        $traceId = Context::get('trace_id') ?? (string) Str::uuid();
+        Context::add('trace_id', $traceId);
 
         $messageBody = json_encode([
-            'id' => (string) \Illuminate\Support\Str::uuid(),
+            'id' => (string) Str::uuid(),
             'trace_id' => $traceId,
             'event' => $routingKey,
             'data' => $payload,
@@ -98,14 +100,14 @@ class Publisher
         $msg = new AMQPMessage($messageBody, [
             'correlation_id' => $correlationId,
             'reply_to' => $replyQueue,
-            'content_type' => 'application/json'
+            'content_type' => 'application/json',
         ]);
 
         $channel->basic_publish($msg, $targetExchange, $routingKey);
 
         // 4. 🛡 QAT'IY KUTISH (TIMEOUT) MANTIG'I
         try {
-            while (!$response) {
+            while (! $response) {
                 // Javobni kutamiz. Agar $timeoutSeconds ichida kelmasa Exception otadi!
                 $channel->wait(null, false, $timeoutSeconds);
             }

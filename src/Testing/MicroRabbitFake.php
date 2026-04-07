@@ -55,7 +55,7 @@ class MicroRabbitFake
             });
 
             PHPUnit::assertTrue(
-                !is_null($matched),
+                ! is_null($matched),
                 "[{$routingKey}] xati jo'natildi, lekin uning ichidagi ma'lumotlar (payload) kutilgandek emas."
             );
         }
@@ -81,6 +81,6 @@ class MicroRabbitFake
      */
     public function flush(): void
     {
-    $this->published = [];
+        $this->published = [];
     }
 }

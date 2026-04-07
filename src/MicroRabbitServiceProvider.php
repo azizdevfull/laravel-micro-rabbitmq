@@ -2,9 +2,13 @@
 
 namespace Azizdev\MicroRabbit;
 
-use Illuminate\Support\ServiceProvider;
+use Azizdev\MicroRabbit\Console\CacheEventsCommand;
+use Azizdev\MicroRabbit\Console\Commands\OutboxWorkCommand;
+use Azizdev\MicroRabbit\Console\ConsumeCommand;
+use Azizdev\MicroRabbit\Console\RetryCommand;
 use Azizdev\MicroRabbit\Services\Publisher;
 use Azizdev\MicroRabbit\Services\RabbitMQConnection;
+use Illuminate\Support\ServiceProvider;
 
 class MicroRabbitServiceProvider extends ServiceProvider
 {
@@ -15,13 +19,13 @@ class MicroRabbitServiceProvider extends ServiceProvider
     {
         // Config faylni ulash
         $this->mergeConfigFrom(
-            __DIR__ . '/../config/micro-rabbitmq.php',
+            __DIR__.'/../config/micro-rabbitmq.php',
             'micro-rabbitmq'
         );
 
         // RabbitMQConnection'ni Singleton qilib ro'yxatdan o'tkazish (faqat bitta ulanish ochilishi uchun)
         $this->app->singleton(RabbitMQConnection::class, function ($app) {
-            return new RabbitMQConnection();
+            return new RabbitMQConnection;
         });
 
         // Publisher'ni Facade uchun ulash
@@ -38,19 +42,19 @@ class MicroRabbitServiceProvider extends ServiceProvider
         // Dasturchi "php artisan vendor:publish" qilganda config faylini uning loyihasiga ko'chirib berish
         if ($this->app->runningInConsole()) {
             $this->publishes([
-                __DIR__ . '/../database/migrations/create_micro_outbox_table.php.stub' => database_path('migrations/' . date('Y_m_d_His', time()) . '_create_micro_outbox_table.php'),
+                __DIR__.'/../database/migrations/create_micro_outbox_table.php.stub' => database_path('migrations/'.date('Y_m_d_His', time()).'_create_micro_outbox_table.php'),
             ], 'micro-rabbit-migrations');
             $this->publishes([
-                __DIR__ . '/../config/micro-rabbitmq.php' => config_path('micro-rabbitmq.php'),
+                __DIR__.'/../config/micro-rabbitmq.php' => config_path('micro-rabbitmq.php'),
             ], 'micro-rabbitmq-config');
 
         }
         if ($this->app->runningInConsole()) {
             $this->commands([
-                \Azizdev\MicroRabbit\Console\CacheEventsCommand::class,
-                \Azizdev\MicroRabbit\Console\ConsumeCommand::class,
-                \Azizdev\MicroRabbit\Console\RetryCommand::class,
-                \Azizdev\MicroRabbit\Console\Commands\OutboxWorkCommand::class
+                CacheEventsCommand::class,
+                ConsumeCommand::class,
+                RetryCommand::class,
+                OutboxWorkCommand::class,
             ]);
         }
     }

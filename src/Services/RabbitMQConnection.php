@@ -2,14 +2,15 @@
 
 namespace Azizdev\MicroRabbit\Services;
 
-use PhpAmqpLib\Connection\AMQPStreamConnection;
-use PhpAmqpLib\Channel\AMQPChannel;
 use Exception;
 use Illuminate\Support\Facades\Log;
+use PhpAmqpLib\Channel\AMQPChannel;
+use PhpAmqpLib\Connection\AMQPStreamConnection;
 
 class RabbitMQConnection
 {
     protected ?AMQPStreamConnection $connection = null;
+
     protected ?AMQPChannel $channel = null;
 
     /**
@@ -49,7 +50,7 @@ class RabbitMQConnection
             return $this->channel;
 
         } catch (Exception $e) {
-            Log::error('MicroRabbit Connection Error: ' . $e->getMessage());
+            Log::error('MicroRabbit Connection Error: '.$e->getMessage());
             throw $e;
         }
     }

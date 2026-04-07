@@ -11,6 +11,5 @@ class MicroConfig
         public ?int $tries = null,
         public ?int $delayMs = null,
         public ?bool $retry = null
-    ) {
-    }
+    ) {}
 }
