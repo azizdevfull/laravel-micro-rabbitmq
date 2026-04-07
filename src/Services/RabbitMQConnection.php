@@ -55,16 +55,24 @@ class RabbitMQConnection
     }
 
     /**
-     * Ulanishlarni xavfsiz yopish
+     * Ulanishlarni xavfsiz yopish va tozalash
      */
     public function close(): void
     {
-        if ($this->channel && $this->channel->is_open()) {
-            $this->channel->close();
-        }
-
-        if ($this->connection && $this->connection->isConnected()) {
-            $this->connection->close();
+        try {
+            if ($this->channel && $this->channel->is_open()) {
+                $this->channel->close();
+            }
+            if ($this->connection && $this->connection->isConnected()) {
+                $this->connection->close();
+            }
+        } catch (Exception $e) {
+            // Agar server tomondan allaqachon uzib yuborilgan bo'lsa, xato beradi.
+            // Biz buni jimgina o'tkazib yuboramiz.
+        } finally {
+            // 🔥 ENG ASOSIYSI: Xotirani tozalaymiz, keyingi safar YANGI ulanish ochilishi uchun!
+            $this->channel = null;
+            $this->connection = null;
         }
     }
 }

@@ -31,7 +31,7 @@ class Publisher
         ]);
 
         // === 🛡 OUTBOX PATTERN: XATNI BAZAGA YOZAMIZ VA TO'XTATAMIZ ===
-        if (config('micro-rabbitmq.features.outbox', false)) {
+        if (config('micro-rabbitmq.features.outbox.enabled', false)) {
             \Azizdev\MicroRabbit\Models\MicroOutbox::create([
                 'exchange' => $targetExchange,
                 'routing_key' => $routingKey,

@@ -16,17 +16,31 @@ class OutboxWorkCommand extends Command
     {
         $this->info(" [*] MicroRabbit Outbox Relay ishga tushdi. Chiqish uchun CTRL+C bosing.");
 
-        $channel = $connection->connect();
+        $maxAttempts = config('micro-rabbitmq.features.outbox.max_attempts', 3);
 
         while (true) {
-            // Bir urunishda bazadan 100 ta eng eski xatni olamiz
-            $messages = MicroOutbox::orderBy('id', 'asc')->limit(100)->get();
-
-            if ($messages->isEmpty()) {
-                sleep(1); // Bazani charchatmaslik uchun xat yo'q bo'lsa 1 soniya uxlaydi
+            try {
+                // 1. 🔥 KANALNI HAR SAFAR TEKSHIRIB OLAMIZ! 
+                // (Agar tirik bo'lsa millisoniyada o'zini qaytaradi, o'lik bo'lsa yangi ochadi)
+                $channel = $connection->connect();
+            } catch (\Exception $e) {
+                // Agar RabbitMQ umuman yonmagan bo'lsa, worker qulamasdan kutaveradi
+                $this->error("RabbitMQ ga ulanib bo'lmayapti. Qayta urinilmoqda... ");
+                sleep(3);
                 continue;
             }
 
+            $messages = MicroOutbox::where('attempts', '<', $maxAttempts)
+                ->orderBy('id', 'asc')
+                ->limit(100)
+                ->get();
+
+            if ($messages->isEmpty()) {
+                sleep(1);
+                continue;
+            }
+
+            /** @var \Azizdev\MicroRabbit\Models\MicroOutbox $msg */
             foreach ($messages as $msg) {
                 try {
                     $channel->exchange_declare($msg->exchange, 'topic', false, true, false);
@@ -38,16 +52,27 @@ class OutboxWorkCommand extends Command
 
                     $channel->basic_publish($amqpMessage, $msg->exchange, $msg->routing_key);
 
-                    // RabbitMQ ga muvaffaqiyatli otilsa, bazadan o'chiramiz!
-                    MicroOutbox::where('id', $msg->id)->delete();
+                    $msg->delete();
 
                     $this->line("[\033[32mYUBORILDI\033[0m] {$msg->routing_key} (ID: {$msg->payload['id']})");
 
                 } catch (\Exception $e) {
-                    $this->error("Xatolik: RabbitMQ ga ulanib bo'lmadi! " . $e->getMessage());
-                    // RabbitMQ uzilsa, Loop to'xtaydi. Xatlar jadvalda xavfsiz qolaveradi!
-                    sleep(3);
-                    break;
+                    $msg->increment('attempts');
+                    $msg->update(['error_message' => $e->getMessage()]);
+
+                    $currentAttempt = $msg->attempts;
+
+                    if ($currentAttempt >= $maxAttempts) {
+                        $this->error("[\033[31mBLOKLANDI\033[0m] {$msg->routing_key} xati limitdan ({$maxAttempts}) oshdi. Bazada qoldirildi.");
+                    } else {
+                        $this->warn("[\033[33mXATOLIK\033[0m] RabbitMQ uzildi! Urinish: {$currentAttempt}/{$maxAttempts}");
+
+                        // 2. 🔥 ENG ASOSIY DAVO: Ulanish uzilganini bilganimiz zahoti, O'LIK KABELNI KESAMIZ!
+                        $connection->close();
+
+                        sleep(3);
+                        break; // Foreach ni to'xtatamiz. While yangidan aylanadi va yangi ulashish oladi.
+                    }
                 }
             }
         }

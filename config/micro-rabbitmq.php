@@ -19,7 +19,11 @@ return [
     'features' => [
         'idempotency' => env('MICRO_RABBITMQ_IDEMPOTENCY', true), // Dublikat himoyasi
         'tracing' => env('MICRO_RABBITMQ_TRACING', true),     // Trace ID zanjiri
-        'outbox'   => env('MICRO_RABBITMQ_OUTBOX', false),     // Xatni otib unutish
+        // 'outbox' => env('MICRO_RABBITMQ_OUTBOX', false),     // Xatni otib unutish
+        'outbox' => [
+            'enabled' => env('MICRO_RABBITMQ_OUTBOX', false),
+            'max_attempts' => env('MICRO_RABBITMQ_OUTBOX_ATTEMPTS', 3), // <-- DINAMIK LIMIT
+        ],
     ],
 
     // DEFAULT RETRY (QAYTA URINISH) SOZLAMALARI
