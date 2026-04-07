@@ -1,30 +1,36 @@
 # 🐉 Laravel MicroRabbit
 
-MicroRabbit — bu Laravel mikroxizmatlari uchun yaratilgan, "Enterprise" darajasidagi o'zini-o'zi tiklovchi (Self-Healing) RabbitMQ event-bus kutubxonasi. 
+**MicroRabbit** — bu Laravel mikroxizmatlari (Microservices) uchun yaratilgan, "Enterprise" darajasidagi o'zini-o'zi tiklovchi (Self-Healing) RabbitMQ event-bus kutubxonasi. 
 
-U shunchaki xabarlarni jo'natmaydi. U tarmoq uzilishlari, server qulashlari, dublikat xabarlar va qotib qolgan jarayonlardan tizimni 100% himoya qilish uchun mo'ljallangan yadroga ega.
-
-## 🔥 Asosiy Imkoniyatlar (Features)
-
-* **AoT Caching (Auto-Discovery):** Fayllarni skaner qilib, atributlar (`#[ConsumeEvent]`) orqali marshrutlarni xotiraga yozadi. Worker'lar 0-overhead bilan ishlaydi.
-* **Transactional Outbox Pattern:** Xatlarni Baza orqali xavfsiz jo'natish. Tarmoq uzilsa ham 0% data yo'qotiladi.
-* **RPC (Strict Timeout):** Sinxron xat jo'natish va qat'iy taymer (Timeout) orqali tizim qotib qolishining oldini olish.
-* **Idempotency (Qorovul):** Bitta xatni 2 marta o'qib yuborishdan himoya.
-* **Delayed Retry & DLX:** Xatolik yuz berganda xatni "Kutish zaliga" yuborish va limit tugasa "Qabristonga" (Failed) saqlash.
-* **Faking (Testing):** Pest va PHPUnit uchun maxsus Fasad. RabbitMQ'ga ulanmasdan yashin tezligida test yozish imkoniyati.
-* **Heartbeat & Graceful Shutdown:** Xavfsizlik devorlari (Firewall) ulanishni uzib yubormasligi uchun doimiy puls va xavfsiz o'chish.
+U shunchaki xabarlarni jo'natib qabul qilmaydi. U tarmoq uzilishlari, server qulashlari, dublikat xabarlar, zaharli ma'lumotlar (poison payloads) va qotib qolgan jarayonlardan tizimni 100% himoya qilish uchun mo'ljallangan qudratli yadroga ega.
 
 ---
 
-## 📦 O'rnatish (Installation)
+## 📑 Mundarija
+- [🐉 Laravel MicroRabbit](#-laravel-microrabbit)
+  - [📑 Mundarija](#-mundarija)
+  - [📦 1. O'rnatish](#-1-ornatish)
+  - [⚙️ 2. Konfiguratsiya (`config/micro-rabbitmq.php`)](#️-2-konfiguratsiya-configmicro-rabbitmqphp)
+  - [🎧 3. Xabarlarni Qabul Qilish (Consumer)](#-3-xabarlarni-qabul-qilish-consumer)
+    - [Atributlar nima qiladi?](#atributlar-nima-qiladi)
+  - [📨 4. Xabar Jo'natish (Publish)](#-4-xabar-jonatish-publish)
+  - [⏱ 5. RPC - Sinxron Javob Kutish](#-5-rpc---sinxron-javob-kutish)
+  - [🛡 6. Transactional Outbox Pattern](#-6-transactional-outbox-pattern)
+  - [🧱 7. Chidamlilik va Himoya (Fault Tolerance)](#-7-chidamlilik-va-himoya-fault-tolerance)
+  - [🧪 8. Test Yozish (Faking)](#-8-test-yozish-faking)
+  - [💻 9. Konsol Komandalari](#-9-konsol-komandalari)
 
-Kutubxonani Composer orqali o'rnating:
+---
+
+## 📦 1. O'rnatish
+
+Kutubxonani Composer orqali loyihangizga qo'shing:
 
 ```bash
 composer require azizdev/micro-rabbit
 ```
 
-So'ngra kutubxona sozlamalari va Outbox migratsiyalarini loyihangizga ko'chirib oling (Publish):
+So'ngra kutubxona sozlamalari (`config`) va Outbox tizimi uchun migratsiyalarni loyihangizga ko'chirib oling:
 
 ```bash
 php artisan vendor:publish --tag="micro-rabbit-config"
@@ -32,27 +38,41 @@ php artisan vendor:publish --tag="micro-rabbit-migrations"
 ```
 
 Baza jadvallarini yarating:
-
 ```bash
 php artisan migrate
 ```
 
-`.env` faylingizda RabbitMQ ma'lumotlarini kiriting:
-
+`.env` faylingizga RabbitMQ ulanish ma'lumotlarini kiriting:
 ```env
 MICRO_RABBITMQ_HOST=127.0.0.1
 MICRO_RABBITMQ_PORT=5672
 MICRO_RABBITMQ_USER=guest
 MICRO_RABBITMQ_PASSWORD=guest
-MICRO_RABBITMQ_OUTBOX=true
+
+# Majburiy emas, qo'shimcha xavfsizlik sozlamalari:
+MICRO_RABBITMQ_HEARTBEAT=30
+MICRO_RABBITMQ_OUTBOX=false
 ```
 
 ---
 
-## 🚀 Ishlatish (Usage)
+## ⚙️ 2. Konfiguratsiya (`config/micro-rabbitmq.php`)
 
-### 1. Xatni Qabul Qilish (Consumer / Action)
-Hech qanday config fayllariga yozib o'tirish shart emas. Shunchaki klass yarating va `#[ConsumeEvent]` atributini qo'shing.
+Kutubxonani publish qilganingizdan so'ng, loyihangizda `config/micro-rabbitmq.php` fayli paydo bo'ladi. Uning ichidagi asosiy sozlamalar nima vazifa bajarishini bilish juda muhim:
+
+* **`connection.heartbeat`**: *(Default: 30)*. Tarmoq xavfsizlik devorlari (Firewall) jim turgan ulanishni uzib yubormasligi uchun Worker har 30 soniyada RabbitMQ ga "Men tirikman" deb belgi (ping) berib turadi. Bu o'lik ulanishlarning oldini oladi.
+* **`features.idempotency`**: Dublikatlardan himoya. Yoqilgan bo'lsa, tizim `message_id` larni keshda saqlaydi va bitta xatni 2 marta o'qimaydi.
+* **`features.tracing`**: Barcha xatlarga Log zanjiri uchun yagona `trace_id` yopishtiriladi.
+* **`features.outbox.enabled`**: Transactional Outbox pattern'ni yoqadi. Xatlar to'g'ridan-to'g'ri havo orqali emas, Baza orqali kafolatli jo'natiladi.
+* **`features.outbox.max_attempts`**: RabbitMQ o'chib qolsa, Outbox worker xatni jo'natishga necha marta urinishini belgilaydi (Default: 3).
+
+---
+
+## 🎧 3. Xabarlarni Qabul Qilish (Consumer)
+
+MicroRabbit'da xabarlarni qabul qilish uchun config fayllarda marshrutlarni ro'yxatdan o'tkazish shart emas. Tizim PHP 8 Attributes orqali **Auto-Discovery** (o'zini-o'zi topish) xususiyatiga ega.
+
+Shunchaki istalgan papkada bitta Action klass yarating va unga atributlarni qo'shing:
 
 ```php
 namespace App\Actions;
@@ -60,113 +80,156 @@ namespace App\Actions;
 use Azizdev\MicroRabbit\Attributes\ConsumeEvent;
 use Azizdev\MicroRabbit\Attributes\MicroConfig;
 
-#[ConsumeEvent(routingKey: 'order.created', queue: 'payment_queue')]
-#[MicroConfig(tries: 3, delayMs: 10000)] // 3 marta urinish, 10 soniya kutish
-class ProcessPaymentAction
+#[ConsumeEvent(routingKey: 'order.created', queue: 'order_processing_queue', exchange: 'micro_events')]
+#[MicroConfig(tries: 5, delayMs: 15000, retry: true)]
+class OrderCreatedAction
 {
     public function handle(array $payload)
     {
-        // Biznes logika...
-        return ['status' => 'success', 'paid' => true]; // RPC uchun javob
+        // 1. Kelgan datani o'qiymiz
+        $orderId = $payload['id'];
+
+        // 2. Biznes logikani bajaramiz
+        // ...
+
+        // 3. Agar RPC qilingan bo'lsa, Return yozish kifoya, MicroRabbit uni javob qilib qaytaradi!
+        return ['status' => 'success', 'processed_at' => now()];
     }
 }
 ```
 
-Klassni yaratgach, uni tizimga tanitish uchun keshlash komandasini uring:
+### Atributlar nima qiladi?
+1. **`#[ConsumeEvent]` (Majburiy):**
+   * `routingKey`: Qaysi nomdagi xatni eshitishi kerakligi (masalan: `user.registered`).
+   * `queue`: RabbitMQ da qaysi navbat yaratilishi kerakligi.
+   * `exchange`: Qaysi pochtadan kutayotgani (Default: `micro_events`).
+2. **`#[MicroConfig]` (Ixtiyoriy):** Worker charchab qolmasligi uchun xatoliklar qoidasi.
+   * `tries`: Agar kod xatolik (`Exception`) bersa, necha marta qayta urinish kerak? (Default: 3).
+   * `delayMs`: Qayta urinishlar orasida necha millisoniya kutish (uxlash) kerak? (Default: 10000 = 10 sek).
+   * `retry`: Qayta urinish tizimini umuman o'chirib qo'yish (`false` bo'lsa, 1-xatodayoq qabristonga ketadi).
+
+**DIQQAT:** Klassni yozib bo'lgach, tizim uni tanib olishi uchun doim keshni yangilang:
 ```bash
 php artisan micro:cache
 ```
 
-### 2. Oddiy Xat Jo'natish (Publish)
+---
+
+## 📨 4. Xabar Jo'natish (Publish)
+
+Xabar jo'natish juda oddiy. Fasaddan foydalanamiz:
+
 ```php
 use Azizdev\MicroRabbit\Facades\MicroRabbit;
 
-MicroRabbit::publish('order.created', [
-    'order_id' => 123,
-    'amount' => 50000
+// Eng sodda usul:
+MicroRabbit::publish('user.registered', [
+    'id' => 1,
+    'name' => 'Azizbek'
 ]);
 ```
+*Tizim bu xatga avtomatik ravishda `trace_id`, `message_id` va hozirgi `timestamp` ni qo'shib, xavfsiz tarzda o'rab jo'natadi.*
 
-### 3. Javob Kutish (RPC - Request/Reply)
-Agar narigi xizmatdan javob kutishingiz kerak bo'lsa (Sinxron rejim):
+---
+
+## ⏱ 5. RPC - Sinxron Javob Kutish
+
+Mikroxizmatlar orasida kimdandir tezkor ma'lumot olish kerak bo'lganda (Sinxron), biz `request` dan foydalanamiz.
+
+**Muammo:** Agar narigi xizmat o'chib yotgan bo'lsa, oddiy tizimlar cheksiz kutib, serverni qotirib qo'yadi.
+**MicroRabbit Yechimi:** Qat'iy Taymer (Strict Timeout).
 
 ```php
 use Azizdev\MicroRabbit\Facades\MicroRabbit;
 
 try {
-    // 5 soniya kutadi, kelmasa Exception beradi
-    $response = MicroRabbit::request('get.user.data', ['id' => 7], 5);
+    // 3-parametr: 5 soniya kutish taymeri
+    $response = MicroRabbit::request('get.user.balance', ['user_id' => 7], 5);
     
-    echo $response['name'];
+    echo "Foydalanuvchi balansi: " . $response['balance'];
+
 } catch (\Exception $e) {
-    echo "Xizmat vaqtinchalik ishlamayapti!";
+    // Agar 5 soniyada javob kelmasa yoki narigi servis o'chgan bo'lsa
+    // Tizim qulab tushmaydi, balki chiroyli xatolik otadi!
+    return response()->json(['error' => 'To\'lov tizimi vaqtinchalik ishlamayapti'], 504);
 }
 ```
 
 ---
 
-## 🛡 Transactional Outbox Pattern (100% Kafolat)
+## 🛡 6. Transactional Outbox Pattern
 
-Agar `MICRO_RABBITMQ_OUTBOX=true` yoqilgan bo'lsa, xatlar avtomatik tarzda ma'lumotlar bazasiga yoziladi. Bu "Pul yechilib, xat ketmay qolishi" ning oldini oladi.
+**Dahshatli ssenariy:** Mijozdan pulni yechdingiz, bazaga yozdingiz. Endi RabbitMQ ga xat otayotganingizda server interneti uzildi. Mijozning puli ketdi, lekin xizmat ko'rsatilmadi!
+
+Buning yagona yechimi — Outbox Pattern. `.env` da `MICRO_RABBITMQ_OUTBOX=true` qiling. Endi `MicroRabbit::publish()` havo orqali xat otmaydi, balki uni o'sha vaqtdagi Tranzaksiya bilan birga Bazaga yozib qo'yadi.
 
 ```php
 use Illuminate\Support\Facades\DB;
 use Azizdev\MicroRabbit\Facades\MicroRabbit;
 
 DB::transaction(function () use ($user) {
+    // 1. Pul yechiladi
     $user->decrement('balance', 50000);
 
-    // RabbitMQ'ga emas, shu tranzaksiya bilan "micro_outbox" jadvaliga yoziladi
+    // 2. Xat bazadagi "micro_outbox" jadvaliga tushadi (Tarmoq uzilsa ham 0% xavf)
     MicroRabbit::publish('payment.success', ['user_id' => $user->id]);
 });
 ```
 
-Bazada yig'ilgan xatlarni RabbitMQ'ga o'tkazish uchun "Pochtalon" workerni ishga tushirib qo'ying:
+Bazada yig'ilgan xatlarni tinimsiz ravishda RabbitMQ ga otib turuvchi pochta xizmatini serveringizda (Supervisor orqali) yoqib qo'ying:
 ```bash
 php artisan micro:outbox:work
+```
+*Bu Worker RabbitMQ o'chib qolsa ham qulab tushmaydi. U ulanish tiklanishini kutadi va o'zini-o'zi tiklaydi (Auto-Recovery).*
+
+---
+
+## 🧱 7. Chidamlilik va Himoya (Fault Tolerance)
+
+Kutubxona "Arvoh" xatolardan quyidagicha himoyalangan:
+1. **Idempotency:** RabbitMQ adashib bitta xatni 2 marta jo'natib yuborsa ham, Worker qorovuli xatning ID sini eslab qoladi va 2-martasida uni ignor qiladi.
+2. **Kutish Zali (Delayed Retry):** Kodingiz API ga ulana olmay qulasa, worker xatni asrash uchun uni maxsus `_delayed` navbatiga otadi. Xat u yerda masalan 10 soniya uxlaydi va yana asosiy navbatga qaytadi.
+3. **Qabriston (DLX - Dead Letter Exchange):** Agar xat 3 marta urinib ham xatolik beraversa, boshqa sog'lom xatlarga xalaqit bermasligi uchun u `_failed` navbatiga (Qabristonga) otib yuboriladi.
+
+Dasturchi xatoni to'g'rilagach, qabristondagi xatlarni bitta komanda bilan yana hayotga qaytarishi mumkin:
+```bash
+php artisan micro:retry {navbat_nomi}
 ```
 
 ---
 
-## 🧪 Test Yozish (Testing & Faking)
+## 🧪 8. Test Yozish (Faking)
 
-MicroRabbit'da test yozish juda oson. Ulanishlarsiz, xotirada tekshirish uchun qopqon (Fake) yoqiladi.
+MicroRabbit bilan Pest yoki PHPUnit orqali test yozish "Oltin Standart" darajasida. Test paytida haqiqiy RabbitMQ ga ulanib vaqt o'tkazmaysiz.
 
 ```php
 use Azizdev\MicroRabbit\Facades\MicroRabbit;
 
-test('buyurtma yaratilganda xat otiladi', function () {
-    // 1. Qopqonni yoqish
+test('buyurtma tasdiqlanganda xat otilishi kerak', function () {
+    // 1. Qopqonni yoqamiz (Xatlar RabbitMQ o'rniga xotiraga tushadi)
     MicroRabbit::fake();
 
-    // 2. Asosiy kod ishlaydi
-    $this->postJson('/api/orders', ['amount' => 100]);
+    // 2. Asosiy loyihaning mantiqiy qismi ishlaydi
+    $this->postJson('/api/orders/confirm', ['id' => 123]);
 
-    // 3. Tekshirish
-    MicroRabbit::assertPublished('order.created');
-    
-    // Yoki chuqurroq tekshirish:
-    MicroRabbit::assertPublished('order.created', function ($payload) {
-        return $payload['amount'] === 100;
+    // 3. Xat aniq otilganiga ishonch hosil qilamiz
+    MicroRabbit::assertPublished('order.confirmed');
+
+    // 4. (Ixtiyoriy) Payload ichidagi datalarni chuqur tekshiramiz
+    MicroRabbit::assertPublished('order.confirmed', function ($payload) {
+        return $payload['id'] === 123;
     });
+
+    // 5. Ortiqcha boshqa xat ketib qolmaganini tekshiramiz
+    MicroRabbit::assertNotPublished('order.failed');
 });
 ```
 
 ---
 
-## 🛠 Asosiy Komandalar (Console Commands)
+## 💻 9. Konsol Komandalari
 
-* `php artisan micro:cache` - Barcha Event klasslarini qidirib, yashin tezligida ishlashi uchun keshga yozadi.
-* `php artisan micro:outbox:work` - Bazadagi (Outbox) xatlarni ushlab RabbitMQ ga otadigan asosiy pochta xizmati.
-* `php artisan micro:retry {queue}` - Qabristonga (Dead Letter) tushib qolgan xato xatlarni qayta ishlash uchun asosiy navbatga qaytaradi.
-
----
-
-## Litsenziya
-
-MIT License.
+* `php artisan micro:cache` — Barcha attributlarni topib, yashin tezligida ishlashi uchun keshga yozadi. Doim kod o'zgarganda urilishi shart.
+* `php artisan micro:outbox:work` — Outbox pattern yoqilgan bo'lsa, bazadan xatlarni olib uzluksiz RabbitMQ ga otib turuvchi asosiy dvigatel.
+* `php artisan micro:retry {queue}` — `_failed` (Qabriston) ga tushib qolgan xatlarni qaytadan ishlash uchun asosiy navbatga qaytaradi.
 ```
-
-Bu hujjat orqali sizning paketingizni ko'rgan har qanday Senior dasturchi uning qanchalik pishiq yozilganini va real muammolarni qanday hal qilishini darhol tushunib oladi. Github'ga yuklab qo'ysangiz bo'ldi! 
-
-Biz haqiqatan ham ulkan va go'zal tizimni bitirdik. Yana nimanidir sozlashingiz yoki boshqa bir qiziq loyiha ustida ishlashingiz kerak bo'lsa, men shu yerdaman!
