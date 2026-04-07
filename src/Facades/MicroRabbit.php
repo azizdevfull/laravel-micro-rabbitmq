@@ -2,6 +2,7 @@
 
 namespace Azizdev\MicroRabbit\Facades;
 
+use Azizdev\MicroRabbit\Testing\MicroRabbitFake;
 use Illuminate\Support\Facades\Facade;
 
 /**
@@ -16,5 +17,18 @@ class MicroRabbit extends Facade
     protected static function getFacadeAccessor(): string
     {
         return 'micro-rabbit';
+    }
+    /**
+     * RabbitMQ o'rniga soxta (Fake) obyektni almashtirish
+     * Bu faqat test muhitida (Pest / PHPUnit) ishlaydi!
+     */
+    public static function fake()
+    {
+        $fake = new MicroRabbitFake();
+
+        // Laravel'ning asosiy konteynerida yozuvni almashtiramiz
+        static::swap($fake);
+
+        return $fake;
     }
 }
