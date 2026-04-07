@@ -38,6 +38,9 @@ class MicroRabbitServiceProvider extends ServiceProvider
         // Dasturchi "php artisan vendor:publish" qilganda config faylini uning loyihasiga ko'chirib berish
         if ($this->app->runningInConsole()) {
             $this->publishes([
+                __DIR__ . '/../database/migrations/create_micro_outbox_table.php.stub' => database_path('migrations/' . date('Y_m_d_His', time()) . '_create_micro_outbox_table.php'),
+            ], 'micro-rabbit-migrations');
+            $this->publishes([
                 __DIR__ . '/../config/micro-rabbitmq.php' => config_path('micro-rabbitmq.php'),
             ], 'micro-rabbitmq-config');
 
@@ -47,6 +50,7 @@ class MicroRabbitServiceProvider extends ServiceProvider
                 \Azizdev\MicroRabbit\Console\CacheEventsCommand::class,
                 \Azizdev\MicroRabbit\Console\ConsumeCommand::class,
                 \Azizdev\MicroRabbit\Console\RetryCommand::class,
+                \Azizdev\MicroRabbit\Console\Commands\OutboxWorkCommand::class
             ]);
         }
     }

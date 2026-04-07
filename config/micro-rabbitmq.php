@@ -19,7 +19,7 @@ return [
     'features' => [
         'idempotency' => env('MICRO_RABBITMQ_IDEMPOTENCY', true), // Dublikat himoyasi
         'tracing' => env('MICRO_RABBITMQ_TRACING', true),     // Trace ID zanjiri
-        // 'outbox'   => env('MICRO_RABBITMQ_OUTBOX', false),     // Kelajak uchun
+        'outbox'   => env('MICRO_RABBITMQ_OUTBOX', false),     // Xatni otib unutish
     ],
 
     // DEFAULT RETRY (QAYTA URINISH) SOZLAMALARI
