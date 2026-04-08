@@ -5,9 +5,12 @@ namespace Azizdev\MicroRabbit;
 use Azizdev\MicroRabbit\Console\CacheEventsCommand;
 use Azizdev\MicroRabbit\Console\Commands\OutboxWorkCommand;
 use Azizdev\MicroRabbit\Console\ConsumeCommand;
+use Azizdev\MicroRabbit\Console\HealthCommand;
 use Azizdev\MicroRabbit\Console\RetryCommand;
+use Azizdev\MicroRabbit\Services\Metrics;
 use Azizdev\MicroRabbit\Services\Publisher;
 use Azizdev\MicroRabbit\Services\RabbitMQConnection;
+use Azizdev\MicroRabbit\Services\RetryStrategy;
 use Illuminate\Support\ServiceProvider;
 
 class MicroRabbitServiceProvider extends ServiceProvider
@@ -27,10 +30,19 @@ class MicroRabbitServiceProvider extends ServiceProvider
         $this->app->singleton(RabbitMQConnection::class, function ($app) {
             return new RabbitMQConnection;
         });
+        $this->app->singleton(Metrics::class, function ($app) {
+            return new Metrics;
+        });
+        $this->app->singleton(RetryStrategy::class, function ($app) {
+            return new RetryStrategy;
+        });
 
         // Publisher'ni Facade uchun ulash
         $this->app->singleton('micro-rabbit', function ($app) {
-            return new Publisher($app->make(RabbitMQConnection::class));
+            return new Publisher(
+                $app->make(RabbitMQConnection::class),
+                $app->make(Metrics::class)
+            );
         });
     }
 
@@ -59,6 +71,7 @@ class MicroRabbitServiceProvider extends ServiceProvider
                 ConsumeCommand::class,
                 RetryCommand::class,
                 OutboxWorkCommand::class,
+                HealthCommand::class,
             ]);
         }
     }

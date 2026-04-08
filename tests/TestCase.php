@@ -1,0 +1,17 @@
+<?php
+
+namespace Azizdev\MicroRabbit\Tests;
+
+use Azizdev\MicroRabbit\MicroRabbitServiceProvider;
+use Orchestra\Testbench\TestCase as Orchestra;
+
+abstract class TestCase extends Orchestra
+{
+    protected function getPackageProviders($app): array
+    {
+        return [
+            MicroRabbitServiceProvider::class,
+        ];
+    }
+}
+
