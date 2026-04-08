@@ -8,16 +8,37 @@ use Illuminate\Support\Str;
 use PhpAmqpLib\Channel\AMQPChannel;
 use PhpAmqpLib\Exception\AMQPTimeoutException;
 use PhpAmqpLib\Message\AMQPMessage;
+use Throwable;
 
 class Publisher
 {
     /** @var array<int, true> */
     private array $confirmReadyChannels = [];
 
+    /**
+     * @var array<int, array{
+     *     pending:int,
+     *     pending_by_routing_key:array<string, int>,
+     *     error:?string,
+     *     last_flush_at:float,
+     *     declared_exchanges:array<string, true>
+     * }>
+     */
+    private array $confirmStates = [];
+
     public function __construct(
         protected RabbitMQConnection $connection,
         protected Metrics $metrics
     ) {}
+
+    public function __destruct()
+    {
+        try {
+            $this->flushPendingConfirms();
+        } catch (Throwable) {
+            // Destructor ichida exception tashlamaymiz.
+        }
+    }
 
     /**
      * Odatdagi "Xatni otib unutish" (Asinxron Pub/Sub)
@@ -52,16 +73,18 @@ class Publisher
         $channel = $this->connection->connect();
         $exchangeType = config('micro-rabbitmq.exchange.type', 'topic');
         $publishTimeout = (float) config('micro-rabbitmq.features.publish_timeout_seconds', 5.0);
+        $channelId = $this->ensureConfirmMode($channel);
 
-        $this->ensureConfirmMode($channel);
-        $channel->exchange_declare($targetExchange, $exchangeType, false, true, false);
+        if (! isset($this->confirmStates[$channelId]['declared_exchanges'][$targetExchange])) {
+            $channel->exchange_declare($targetExchange, $exchangeType, false, true, false);
+            $this->confirmStates[$channelId]['declared_exchanges'][$targetExchange] = true;
+        }
 
-        $publishError = null;
-        $channel->set_nack_handler(function (AMQPMessage $nackedMessage) use (&$publishError): void {
-            $publishError = 'Broker NACK qaytardi';
+        $channel->set_nack_handler(function (AMQPMessage $nackedMessage) use ($channelId): void {
+            $this->confirmStates[$channelId]['error'] = 'Broker NACK qaytardi';
         });
-        $channel->set_return_listener(function (int $replyCode, string $replyText, string $exchangeName, string $returnedRoutingKey, AMQPMessage $returnedMessage) use (&$publishError): void {
-            $publishError = "Broker return qildi: code={$replyCode}, text={$replyText}, exchange={$exchangeName}, routing_key={$returnedRoutingKey}";
+        $channel->set_return_listener(function (int $replyCode, string $replyText, string $exchangeName, string $returnedRoutingKey, AMQPMessage $returnedMessage) use ($channelId): void {
+            $this->confirmStates[$channelId]['error'] = "Broker return qildi: code={$replyCode}, text={$replyText}, exchange={$exchangeName}, routing_key={$returnedRoutingKey}";
         });
 
         $message = new AMQPMessage($messageBody, [
@@ -71,19 +94,17 @@ class Publisher
 
         $channel->basic_publish($message, $targetExchange, $routingKey, true);
 
-        try {
-            $channel->wait_for_pending_acks_returns($publishTimeout);
-        } catch (AMQPTimeoutException $e) {
-            $this->metrics->increment('publish_timeout', 1, ['routing_key' => $routingKey]);
-            throw new \RuntimeException("MicroRabbit Publish Timeout: [{$routingKey}] xabari {$publishTimeout} soniyada broker tomonidan tasdiqlanmadi.", 0, $e);
-        }
+        $state = &$this->confirmStates[$channelId];
+        $state['pending']++;
+        $state['pending_by_routing_key'][$routingKey] = ($state['pending_by_routing_key'][$routingKey] ?? 0) + 1;
 
-        if ($publishError !== null) {
-            $this->metrics->increment('publish_error', 1, ['routing_key' => $routingKey]);
-            throw new \RuntimeException("MicroRabbit Publish Error: {$publishError}");
+        $elapsedMs = (microtime(true) - $state['last_flush_at']) * 1000;
+        if (
+            $state['pending'] >= $this->publishConfirmBatchSize()
+            || $elapsedMs >= $this->publishConfirmMaxWaitMs()
+        ) {
+            $this->flushChannelState($channel, $channelId, $publishTimeout);
         }
-
-        $this->metrics->increment('publish_success', 1, ['routing_key' => $routingKey]);
     }
 
     /**
@@ -97,6 +118,9 @@ class Publisher
      */
     public function request(string $routingKey, array $payload, int $timeoutSeconds = 5)
     {
+        // Publish oqimidan qolgan pending confirmlar bo'lsa oldin tozalaymiz.
+        $this->flushPendingConfirms();
+
         $channel = $this->connection->connect();
 
         $response = null;
@@ -179,14 +203,94 @@ class Publisher
         return $response['data'] ?? null;
     }
 
-    private function ensureConfirmMode(AMQPChannel $channel): void
+    public function flushPendingConfirms(): void
+    {
+        if ($this->confirmStates === []) {
+            return;
+        }
+
+        $publishTimeout = (float) config('micro-rabbitmq.features.publish_timeout_seconds', 5.0);
+        $channel = $this->connection->connect();
+
+        foreach (array_keys($this->confirmStates) as $channelId) {
+            $this->flushChannelState($channel, (int) $channelId, $publishTimeout);
+        }
+    }
+
+    private function ensureConfirmMode(AMQPChannel $channel): int
     {
         $channelId = spl_object_id($channel);
         if (isset($this->confirmReadyChannels[$channelId])) {
-            return;
+            return $channelId;
         }
 
         $channel->confirm_select();
         $this->confirmReadyChannels[$channelId] = true;
+
+        $this->confirmStates[$channelId] = [
+            'pending' => 0,
+            'pending_by_routing_key' => [],
+            'error' => null,
+            'last_flush_at' => microtime(true),
+            'declared_exchanges' => [],
+        ];
+
+        return $channelId;
+    }
+
+    private function flushChannelState(AMQPChannel $channel, int $channelId, float $publishTimeout): void
+    {
+        if (! isset($this->confirmStates[$channelId])) {
+            return;
+        }
+
+        $state = &$this->confirmStates[$channelId];
+
+        if ($state['pending'] === 0) {
+            return;
+        }
+
+        $primaryRoutingKey = array_key_first($state['pending_by_routing_key']) ?? 'batch';
+
+        try {
+            $channel->wait_for_pending_acks_returns($publishTimeout);
+        } catch (AMQPTimeoutException $e) {
+            $this->metrics->increment('publish_timeout', 1, ['routing_key' => $primaryRoutingKey]);
+            $this->resetPendingState($state);
+
+            throw new \RuntimeException("MicroRabbit Publish Timeout: [{$primaryRoutingKey}] xabari {$publishTimeout} soniyada broker tomonidan tasdiqlanmadi.", 0, $e);
+        }
+
+        if ($state['error'] !== null) {
+            $error = $state['error'];
+            $this->metrics->increment('publish_error', 1, ['routing_key' => $primaryRoutingKey]);
+            $this->resetPendingState($state);
+
+            throw new \RuntimeException("MicroRabbit Publish Error: {$error}");
+        }
+
+        foreach ($state['pending_by_routing_key'] as $routingKey => $count) {
+            $this->metrics->increment('publish_success', $count, ['routing_key' => $routingKey]);
+        }
+
+        $this->resetPendingState($state);
+    }
+
+    private function resetPendingState(array &$state): void
+    {
+        $state['pending'] = 0;
+        $state['pending_by_routing_key'] = [];
+        $state['error'] = null;
+        $state['last_flush_at'] = microtime(true);
+    }
+
+    private function publishConfirmBatchSize(): int
+    {
+        return max(1, (int) config('micro-rabbitmq.features.publish_confirm_batch_size', 1));
+    }
+
+    private function publishConfirmMaxWaitMs(): int
+    {
+        return max(1, (int) config('micro-rabbitmq.features.publish_confirm_max_wait_ms', 10));
     }
 }

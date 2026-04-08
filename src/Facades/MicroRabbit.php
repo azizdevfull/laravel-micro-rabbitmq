@@ -8,6 +8,7 @@ use Illuminate\Support\Facades\Facade;
 
 /**
  * @method static void publish(string $routingKey, array $payload)
+ * @method static void flushPendingConfirms()
  *
  * @see Publisher
  */
