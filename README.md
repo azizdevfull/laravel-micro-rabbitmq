@@ -52,7 +52,12 @@ MICRO_RABBITMQ_PASSWORD=guest
 # Majburiy emas, qo'shimcha xavfsizlik sozlamalari:
 MICRO_RABBITMQ_HEARTBEAT=30
 MICRO_RABBITMQ_OUTBOX=false
+MICRO_RABBITMQ_MONITORING=true
+MICRO_RABBITMQ_PUBLISH_TIMEOUT=5
+MICRO_RABBITMQ_OUTBOX_BATCH_SIZE=20
 ```
+
+`idempotency` va distributed lock funksiyalari uchun production'da `CACHE_DRIVER=redis` tavsiya qilinadi.
 
 ---
 
@@ -69,7 +74,11 @@ Kutubxonani publish qilganingizdan so'ng, loyihangizda `config/micro-rabbitmq.ph
 * **`features.outbox.enabled`**: Transactional Outbox pattern'ni yoqadi. Xatlar to'g'ridan-to'g'ri havo orqali emas, Baza orqali kafolatli jo'natiladi.
 * **`features.outbox.max_attempts`**: RabbitMQ o'chib qolsa, Outbox worker xatni jo'natishga necha marta urinishini belgilaydi (Default: 3).
 * **`features.outbox.publish_timeout_seconds`**: Outbox relay broker tasdig'ini maksimal necha soniya kutishi (Default: `5`).
+* **`features.outbox.batch_size`**: Outbox worker bir aylanishda nechta xabar olishga urinishini belgilaydi (Default: `20`).
 * **`paths`**: `micro:cache` qaysi papkalarni skan qilishini belgilaydi. Default: `[base_path('app')]`.
+* **`retry.backoff_multiplier`**, **`retry.max_delay_ms`**, **`retry.jitter_ms`**: Retry kechikishining exponential backoff+jitter strategiyasi.
+* **`retry.non_retryable_exceptions`**: Qayta urinilmaydigan exception klasslari ro'yxati.
+* **`monitoring.*`**: Metrika cache'i va alert thresholdlari (`outbox backlog`, `blocked`, `DLQ size`, `publish timeout`) uchun sozlamalar.
 
 ---
 
@@ -240,3 +249,4 @@ test('buyurtma tasdiqlanganda xat otilishi kerak', function () {
 * `php artisan micro:consume --queue={queue}` — Event worker'ni ishga tushiradi. `--queue` berilmasa barcha topilgan navbatlarni tinglaydi.
 * `php artisan micro:outbox:work` — Outbox pattern yoqilgan bo'lsa, bazadan xatlarni olib uzluksiz RabbitMQ ga otib turuvchi asosiy dvigatel.
 * `php artisan micro:retry {queue}` — `_failed` (Qabriston) ga tushib qolgan xatlarni qaytadan ishlash uchun asosiy navbatga qaytaradi.
+* `php artisan micro:health` — Outbox backlog, DLQ hajmi va publish timeout metrikalarini tekshiradi.
