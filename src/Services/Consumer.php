@@ -16,7 +16,11 @@ class Consumer
 {
     protected bool $isConsuming = true;
 
-    public function __construct(protected RabbitMQConnection $connection) {}
+    public function __construct(
+        protected RabbitMQConnection $connection,
+        protected RetryStrategy $retryStrategy,
+        protected Metrics $metrics
+    ) {}
 
     public function consume(?string $specificQueue = null): void
     {
@@ -135,6 +139,7 @@ class Consumer
 
                             if (Cache::has($doneCacheKey)) {
                                 $msg->ack();
+                                $this->metrics->increment('idempotency_duplicate_skipped', 1, ['routing_key' => $routingKey, 'queue' => $queue]);
                                 echo "[\033[36m".now()->format('Y-m-d H:i:s')."\033[0m] Skipped:    {$routingKey} - Dublikat!\n";
                                 Context::forget('trace_id');
 
@@ -160,6 +165,7 @@ class Consumer
 
                                 $channel->basic_publish(new AMQPMessage($msg->getBody(), $properties), '', $queue.'_delayed');
                                 $msg->ack();
+                                $this->metrics->increment('idempotency_lock_contention', 1, ['routing_key' => $routingKey, 'queue' => $queue]);
                                 echo "[\033[36m".now()->format('Y-m-d H:i:s')."\033[0m] Waiting:    {$routingKey} - Boshqa worker ishlayapti, 1s kechiktirildi.\n";
                                 Context::forget('trace_id');
 
@@ -228,16 +234,18 @@ class Consumer
                                 }
 
                                 $retryCount = $headers['x-retry-count'] ?? 0;
+                                $shouldRetry = $this->retryStrategy->shouldRetry($e, $config, (int) $retryCount);
 
                                 // Konfigdagi dinamik chegaralarni ishlatamiz
-                                if ($config['isRetryEnabled'] && $retryCount < $config['maxRetries']) {
+                                if ($shouldRetry) {
+                                    $delayMs = $this->retryStrategy->nextDelayMs((int) $retryCount, (int) $config['retryDelay']);
                                     $cleanHeaders = new AMQPTable(['x-retry-count' => $retryCount + 1]);
 
                                     $properties = [
                                         'content_type' => 'application/json',
                                         'delivery_mode' => AMQPMessage::DELIVERY_MODE_PERSISTENT,
                                         'application_headers' => $cleanHeaders,
-                                        'expiration' => (string) $config['retryDelay'],
+                                        'expiration' => (string) $delayMs,
                                     ];
 
                                     if ($msg->has('reply_to')) {
@@ -251,13 +259,15 @@ class Consumer
 
                                     $channel->basic_publish($newMessage, '', $queue.'_delayed');
                                     $msg->ack();
+                                    $this->metrics->increment('retry_scheduled', 1, ['routing_key' => $routingKey, 'queue' => $queue]);
 
-                                    echo "[\033[35m".now()->format('Y-m-d H:i:s')."\033[0m] Retrying:   {$routingKey} - Urinish (".($retryCount + 1)."/{$config['maxRetries']}).\n";
+                                    echo "[\033[35m".now()->format('Y-m-d H:i:s')."\033[0m] Retrying:   {$routingKey} - Urinish (".($retryCount + 1)."/{$config['maxRetries']}). Delay: {$delayMs}ms.\n";
                                 } else {
                                     $msg->nack(false);
-                                    $reason = ! $config['isRetryEnabled'] ? "Retry o'chirilgan" : 'Limit tugadi';
+                                    $reason = $this->retryStrategy->noRetryReason($e, $config, (int) $retryCount);
                                     echo "[\033[31m".now()->format('Y-m-d H:i:s')."\033[0m] Failed:     {$routingKey} - {$reason}! Qabristonga ketdi.\n";
                                     Log::error("MicroRabbit Failed [{$routingKey}]: ".$e->getMessage());
+                                    $this->metrics->increment('dlq_sent', 1, ['routing_key' => $routingKey, 'queue' => $queue]);
                                 }
                             }
                         } else {
@@ -267,6 +277,7 @@ class Consumer
 
                             $msg->nack(false);
                             Log::warning("MicroRabbit route topilmadi va DLQ ga yuborildi: [{$routingKey}]");
+                            $this->metrics->increment('dlq_sent', 1, ['routing_key' => $routingKey, 'queue' => $queue]);
                         }
 
                         Context::forget('trace_id');

@@ -14,7 +14,10 @@ class Publisher
     /** @var array<int, true> */
     private array $confirmReadyChannels = [];
 
-    public function __construct(protected RabbitMQConnection $connection) {}
+    public function __construct(
+        protected RabbitMQConnection $connection,
+        protected Metrics $metrics
+    ) {}
 
     /**
      * Odatdagi "Xatni otib unutish" (Asinxron Pub/Sub)
@@ -71,12 +74,16 @@ class Publisher
         try {
             $channel->wait_for_pending_acks_returns($publishTimeout);
         } catch (AMQPTimeoutException $e) {
+            $this->metrics->increment('publish_timeout', 1, ['routing_key' => $routingKey]);
             throw new \RuntimeException("MicroRabbit Publish Timeout: [{$routingKey}] xabari {$publishTimeout} soniyada broker tomonidan tasdiqlanmadi.", 0, $e);
         }
 
         if ($publishError !== null) {
+            $this->metrics->increment('publish_error', 1, ['routing_key' => $routingKey]);
             throw new \RuntimeException("MicroRabbit Publish Error: {$publishError}");
         }
+
+        $this->metrics->increment('publish_success', 1, ['routing_key' => $routingKey]);
     }
 
     /**
@@ -142,6 +149,7 @@ class Publisher
             // 4. 🛡 QAT'IY KUTISH (TIMEOUT) MANTIG'I
             while ($response === null) {
                 if ($returnedMessage !== null) {
+                    $this->metrics->increment('rpc_routing_error', 1, ['routing_key' => $routingKey]);
                     throw new \RuntimeException("MicroRabbit RPC Routing Error: {$returnedMessage}");
                 }
 
@@ -150,6 +158,7 @@ class Publisher
             }
         } catch (AMQPTimeoutException $e) {
             // Yashirin xatolikni dasturchi tushunadigan ochiq xatolikka aylantiramiz
+            $this->metrics->increment('rpc_timeout', 1, ['routing_key' => $routingKey]);
             throw new \Exception("MicroRabbit RPC Timeout: [{$routingKey}] xizmatidan {$timeoutSeconds} soniya ichida javob kelmadi. Servis o'chgan yoki o'ta sekin ishlayapti.");
         } finally {
             if ($consumerTag !== null) {
@@ -164,6 +173,8 @@ class Publisher
             } catch (\Throwable) {
             }
         }
+
+        $this->metrics->increment('rpc_success', 1, ['routing_key' => $routingKey]);
 
         return $response['data'] ?? null;
     }
