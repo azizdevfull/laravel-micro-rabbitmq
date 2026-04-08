@@ -36,6 +36,7 @@ class Consumer
         $defaultExchange = config('micro-rabbitmq.exchange.name', 'micro_events');
         $exchangeType = config('micro-rabbitmq.exchange.type', 'topic');
         $defaultQueue = env('MICRO_RABBITMQ_QUEUE', config('app.name').'_queue');
+        $prefetchCount = max(1, (int) config('micro-rabbitmq.consumer.prefetch_count', env('MICRO_RABBITMQ_PREFETCH', 1)));
 
         $callbacks = [];
         // 1. Callback xaritasini oldindan tayyorlash
@@ -96,7 +97,7 @@ class Consumer
                         $channel->exchange_declare($dlxExchange, 'topic', false, true, false);
 
                         $channel->queue_declare($dlxQueue, false, true, false, false);
-                        $channel->queue_bind($dlxQueue, $dlxExchange, '#');
+                        $channel->queue_bind($dlxQueue, $dlxExchange, $targetQueue);
 
                         $delayedArgs = new AMQPTable([
                             'x-dead-letter-exchange' => $targetExchange,
@@ -104,7 +105,10 @@ class Consumer
                         ]);
                         $channel->queue_declare($delayedQueue, false, true, false, false, false, $delayedArgs);
 
-                        $args = new AMQPTable(['x-dead-letter-exchange' => $dlxExchange]);
+                        $args = new AMQPTable([
+                            'x-dead-letter-exchange' => $dlxExchange,
+                            'x-dead-letter-routing-key' => $targetQueue,
+                        ]);
                         $channel->queue_declare($targetQueue, false, true, false, false, false, $args);
                         $channel->queue_bind($targetQueue, $targetExchange, $targetQueue);
 
@@ -121,6 +125,13 @@ class Consumer
                         $routingKey = $msg->getRoutingKey() ?: ($payload['event'] ?? '');
 
                         $routeData = $routes[$routingKey] ?? null;
+                        if ($routeData === null && isset($payload['event']) && is_string($payload['event'])) {
+                            $payloadRoutingKey = $payload['event'];
+                            $routeData = $routes[$payloadRoutingKey] ?? null;
+                            if ($routeData !== null) {
+                                $routingKey = $payloadRoutingKey;
+                            }
+                        }
                         $doneCacheKey = null;
                         $processingCacheKey = null;
                         $doneTtlSeconds = max(1, (int) config('micro-rabbitmq.features.idempotency_ttl_seconds', 86400));
@@ -283,7 +294,7 @@ class Consumer
                         Context::forget('trace_id');
                     };
 
-                    $channel->basic_qos(null, 1, null);
+                    $channel->basic_qos(null, $prefetchCount, null);
                     $channel->basic_consume($queue, '', false, false, false, false, $callback);
                 }
 

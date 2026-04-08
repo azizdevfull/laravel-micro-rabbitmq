@@ -31,6 +31,10 @@ return [
         ],
     ],
 
+    'consumer' => [
+        'prefetch_count' => env('MICRO_RABBITMQ_PREFETCH', 1),
+    ],
+
     // Event handlerlarni qaysi papkalardan topishni belgilaydi
     'paths' => [
         base_path('app'),
