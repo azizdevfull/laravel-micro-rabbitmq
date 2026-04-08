@@ -89,7 +89,7 @@ class CacheEventsCommand extends Command
 
     private function discoverFiles(): array
     {
-        $scanPaths = config('micro-rabbitmq.paths', config('micro-rabbitmq.discovery.scan_paths', [app_path()]));
+        $scanPaths = config('micro-rabbitmq.paths', [app_path()]);
         $scanPaths = is_array($scanPaths) ? $scanPaths : [$scanPaths];
         $collectedFiles = [];
         $seen = [];
