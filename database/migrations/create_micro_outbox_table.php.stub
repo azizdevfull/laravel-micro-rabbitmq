@@ -19,6 +19,9 @@ return new class extends Migration
             $table->text('error_message')->nullable();       // Nega o'tmadi?
             
             $table->timestamps();
+
+            $table->index(['attempts', 'id']);
+            $table->index('created_at');
         });
     }
 

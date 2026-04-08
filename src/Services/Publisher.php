@@ -5,11 +5,15 @@ namespace Azizdev\MicroRabbit\Services;
 use Azizdev\MicroRabbit\Models\MicroOutbox;
 use Illuminate\Support\Facades\Context;
 use Illuminate\Support\Str;
+use PhpAmqpLib\Channel\AMQPChannel;
 use PhpAmqpLib\Exception\AMQPTimeoutException;
 use PhpAmqpLib\Message\AMQPMessage;
 
 class Publisher
 {
+    /** @var array<int, true> */
+    private array $confirmReadyChannels = [];
+
     public function __construct(protected RabbitMQConnection $connection) {}
 
     /**
@@ -44,14 +48,35 @@ class Publisher
         // --- NORMAL PUBLISH (Agar outbox o'chiq bo'lsa) ---
         $channel = $this->connection->connect();
         $exchangeType = config('micro-rabbitmq.exchange.type', 'topic');
+        $publishTimeout = (float) config('micro-rabbitmq.features.publish_timeout_seconds', 5.0);
+
+        $this->ensureConfirmMode($channel);
         $channel->exchange_declare($targetExchange, $exchangeType, false, true, false);
+
+        $publishError = null;
+        $channel->set_nack_handler(function (AMQPMessage $nackedMessage) use (&$publishError): void {
+            $publishError = 'Broker NACK qaytardi';
+        });
+        $channel->set_return_listener(function (int $replyCode, string $replyText, string $exchangeName, string $returnedRoutingKey, AMQPMessage $returnedMessage) use (&$publishError): void {
+            $publishError = "Broker return qildi: code={$replyCode}, text={$replyText}, exchange={$exchangeName}, routing_key={$returnedRoutingKey}";
+        });
 
         $message = new AMQPMessage($messageBody, [
             'content_type' => 'application/json',
             'delivery_mode' => AMQPMessage::DELIVERY_MODE_PERSISTENT,
         ]);
 
-        $channel->basic_publish($message, $targetExchange, $routingKey);
+        $channel->basic_publish($message, $targetExchange, $routingKey, true);
+
+        try {
+            $channel->wait_for_pending_acks_returns($publishTimeout);
+        } catch (AMQPTimeoutException $e) {
+            throw new \RuntimeException("MicroRabbit Publish Timeout: [{$routingKey}] xabari {$publishTimeout} soniyada broker tomonidan tasdiqlanmadi.", 0, $e);
+        }
+
+        if ($publishError !== null) {
+            throw new \RuntimeException("MicroRabbit Publish Error: {$publishError}");
+        }
     }
 
     /**
@@ -68,6 +93,7 @@ class Publisher
         $channel = $this->connection->connect();
 
         $response = null;
+        $returnedMessage = null;
         $correlationId = (string) Str::uuid();
         $consumerTag = null;
 
@@ -85,6 +111,12 @@ class Publisher
 
         // 3. Xatni jo'natamiz
         $targetExchange = config('micro-rabbitmq.exchange.name', 'micro_events');
+        $exchangeType = config('micro-rabbitmq.exchange.type', 'topic');
+        $channel->exchange_declare($targetExchange, $exchangeType, false, true, false);
+
+        $channel->set_return_listener(function (int $replyCode, string $replyText, string $exchange, string $returnedRoutingKey, AMQPMessage $message) use (&$returnedMessage) {
+            $returnedMessage = "Broker return qildi: code={$replyCode}, text={$replyText}, exchange={$exchange}, routing_key={$returnedRoutingKey}";
+        });
 
         // Tracing ID ni qo'shamiz (boyagi zanjir uchun)
         $traceId = Context::get('trace_id') ?? (string) Str::uuid();
@@ -104,11 +136,15 @@ class Publisher
             'content_type' => 'application/json',
         ]);
 
-        $channel->basic_publish($msg, $targetExchange, $routingKey);
+        $channel->basic_publish($msg, $targetExchange, $routingKey, true);
 
         try {
             // 4. 🛡 QAT'IY KUTISH (TIMEOUT) MANTIG'I
-            while (! $response) {
+            while ($response === null) {
+                if ($returnedMessage !== null) {
+                    throw new \RuntimeException("MicroRabbit RPC Routing Error: {$returnedMessage}");
+                }
+
                 // Javobni kutamiz. Agar $timeoutSeconds ichida kelmasa Exception otadi!
                 $channel->wait(null, false, $timeoutSeconds);
             }
@@ -130,5 +166,16 @@ class Publisher
         }
 
         return $response['data'] ?? null;
+    }
+
+    private function ensureConfirmMode(AMQPChannel $channel): void
+    {
+        $channelId = spl_object_id($channel);
+        if (isset($this->confirmReadyChannels[$channelId])) {
+            return;
+        }
+
+        $channel->confirm_select();
+        $this->confirmReadyChannels[$channelId] = true;
     }
 }

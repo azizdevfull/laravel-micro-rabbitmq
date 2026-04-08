@@ -9,8 +9,6 @@ use Illuminate\Support\Facades\App;
 use Illuminate\Support\Facades\File;
 use ReflectionClass;
 
- // Biz qo'shgan yangi attribute
-
 class CacheEventsCommand extends Command
 {
     protected $signature = 'micro:cache';
@@ -21,10 +19,7 @@ class CacheEventsCommand extends Command
     {
         $this->info('Eventlar skaner qilinmoqda va optimallashtirilmoqda...');
         $events = [];
-        $appPath = app_path();
-
-        // Barcha PHP fayllarni qidirish
-        $files = File::allFiles($appPath);
+        $files = $this->discoverFiles();
 
         foreach ($files as $file) {
             $namespace = $this->extractNamespace($file->getRealPath());
@@ -90,6 +85,55 @@ class CacheEventsCommand extends Command
         $this->info('Eventlar muvaffaqiyatli keshlandi! Jami: '.count($events));
 
         return self::SUCCESS;
+    }
+
+    private function discoverFiles(): array
+    {
+        $scanPaths = config('micro-rabbitmq.paths', config('micro-rabbitmq.discovery.scan_paths', [app_path()]));
+        $scanPaths = is_array($scanPaths) ? $scanPaths : [$scanPaths];
+        $collectedFiles = [];
+        $seen = [];
+
+        foreach ($scanPaths as $rawPath) {
+            $resolvedPath = $this->resolveScanPath((string) $rawPath);
+
+            if (! $resolvedPath || ! is_dir($resolvedPath)) {
+                $this->warn("Skaner o'tkazib yuborildi (papka topilmadi): {$rawPath}");
+
+                continue;
+            }
+
+            $this->line("Skan qilinmoqda: {$resolvedPath}");
+
+            foreach (File::allFiles($resolvedPath) as $file) {
+                if ($file->getExtension() !== 'php') {
+                    continue;
+                }
+
+                $filePath = $file->getRealPath();
+                if (! $filePath || isset($seen[$filePath])) {
+                    continue;
+                }
+
+                $seen[$filePath] = true;
+                $collectedFiles[] = $file;
+            }
+        }
+
+        return $collectedFiles;
+    }
+
+    private function resolveScanPath(string $path): ?string
+    {
+        $trimmed = trim($path);
+        if ($trimmed === '') {
+            return null;
+        }
+
+        $absolutePath = str_starts_with($trimmed, DIRECTORY_SEPARATOR) ? $trimmed : base_path($trimmed);
+        $realPath = realpath($absolutePath);
+
+        return $realPath !== false ? $realPath : $absolutePath;
     }
 
     private function extractNamespace(string $file): ?string

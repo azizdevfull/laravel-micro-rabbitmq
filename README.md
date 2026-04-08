@@ -62,15 +62,22 @@ Kutubxonani publish qilganingizdan so'ng, loyihangizda `config/micro-rabbitmq.ph
 
 * **`connection.heartbeat`**: *(Default: 30)*. Tarmoq xavfsizlik devorlari (Firewall) jim turgan ulanishni uzib yubormasligi uchun Worker har 30 soniyada RabbitMQ ga "Men tirikman" deb belgi (ping) berib turadi. Bu o'lik ulanishlarning oldini oladi.
 * **`features.idempotency`**: Dublikatlardan himoya. Yoqilgan bo'lsa, tizim `message_id` larni keshda saqlaydi va bitta xatni 2 marta o'qimaydi.
+* **`features.idempotency_ttl_seconds`**: Idempotency kaliti cache'da qancha vaqt yashashi (Default: `86400` soniya).
+* **`features.idempotency_processing_ttl_seconds`**: Worker ishlayotgan paytdagi lock qancha yashashi (Default: `300` soniya).
+* **`features.publish_timeout_seconds`**: Oddiy `publish()` broker tasdig'ini maksimal necha soniya kutishi (Default: `5`).
 * **`features.tracing`**: Barcha xatlarga Log zanjiri uchun yagona `trace_id` yopishtiriladi.
 * **`features.outbox.enabled`**: Transactional Outbox pattern'ni yoqadi. Xatlar to'g'ridan-to'g'ri havo orqali emas, Baza orqali kafolatli jo'natiladi.
 * **`features.outbox.max_attempts`**: RabbitMQ o'chib qolsa, Outbox worker xatni jo'natishga necha marta urinishini belgilaydi (Default: 3).
+* **`features.outbox.publish_timeout_seconds`**: Outbox relay broker tasdig'ini maksimal necha soniya kutishi (Default: `5`).
+* **`paths`**: `micro:cache` qaysi papkalarni skan qilishini belgilaydi. Default: `[base_path('app')]`.
 
 ---
 
 ## 🎧 3. Xabarlarni Qabul Qilish (Consumer)
 
 MicroRabbit'da xabarlarni qabul qilish uchun config fayllarda marshrutlarni ro'yxatdan o'tkazish shart emas. Tizim PHP 8 Attributes orqali **Auto-Discovery** (o'zini-o'zi topish) xususiyatiga ega.
+
+Default holatda `micro:cache` faqat `base_path('app')` ichini skan qiladi. Agar handlerlar boshqa joyda bo'lsa, `config/micro-rabbitmq.php` dagi `paths` array'iga qo'shib qo'ying.
 
 Shunchaki istalgan papkada bitta Action klass yarating va unga atributlarni qo'shing:
 
@@ -229,7 +236,7 @@ test('buyurtma tasdiqlanganda xat otilishi kerak', function () {
 
 ## 💻 9. Konsol Komandalari
 
-* `php artisan micro:cache` — Barcha attributlarni topib, yashin tezligida ishlashi uchun keshga yozadi. Doim kod o'zgarganda urilishi shart.
+* `php artisan micro:cache` — `paths` bo'yicha attributlarni topib, yashin tezligida ishlashi uchun keshga yozadi. Doim kod o'zgarganda urilishi shart.
 * `php artisan micro:consume --queue={queue}` — Event worker'ni ishga tushiradi. `--queue` berilmasa barcha topilgan navbatlarni tinglaydi.
 * `php artisan micro:outbox:work` — Outbox pattern yoqilgan bo'lsa, bazadan xatlarni olib uzluksiz RabbitMQ ga otib turuvchi asosiy dvigatel.
 * `php artisan micro:retry {queue}` — `_failed` (Qabriston) ga tushib qolgan xatlarni qaytadan ishlash uchun asosiy navbatga qaytaradi.

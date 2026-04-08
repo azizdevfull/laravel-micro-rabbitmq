@@ -18,12 +18,21 @@ return [
     // TIZIMDAGI BARCHA QO'SHIMCHA IMKONIYATLARNI BOSHQARISH
     'features' => [
         'idempotency' => env('MICRO_RABBITMQ_IDEMPOTENCY', true), // Dublikat himoyasi
+        'idempotency_ttl_seconds' => env('MICRO_RABBITMQ_IDEMPOTENCY_TTL', 86400),
+        'idempotency_processing_ttl_seconds' => env('MICRO_RABBITMQ_IDEMPOTENCY_PROCESSING_TTL', 300),
+        'publish_timeout_seconds' => env('MICRO_RABBITMQ_PUBLISH_TIMEOUT', 5),
         'tracing' => env('MICRO_RABBITMQ_TRACING', true),     // Trace ID zanjiri
         // 'outbox' => env('MICRO_RABBITMQ_OUTBOX', false),     // Xatni otib unutish
         'outbox' => [
             'enabled' => env('MICRO_RABBITMQ_OUTBOX', false),
             'max_attempts' => env('MICRO_RABBITMQ_OUTBOX_ATTEMPTS', 3), // <-- DINAMIK LIMIT
+            'publish_timeout_seconds' => env('MICRO_RABBITMQ_OUTBOX_PUBLISH_TIMEOUT', 5),
         ],
+    ],
+
+    // Event handlerlarni qaysi papkalardan topishni belgilaydi
+    'paths' => [
+        base_path('app'),
     ],
 
     // DEFAULT RETRY (QAYTA URINISH) SOZLAMALARI

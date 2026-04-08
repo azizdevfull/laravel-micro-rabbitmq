@@ -30,6 +30,7 @@ class Consumer
         }
 
         $defaultExchange = config('micro-rabbitmq.exchange.name', 'micro_events');
+        $exchangeType = config('micro-rabbitmq.exchange.type', 'topic');
         $defaultQueue = env('MICRO_RABBITMQ_QUEUE', config('app.name').'_queue');
 
         $callbacks = [];
@@ -87,7 +88,7 @@ class Consumer
                         $dlxQueue = $targetQueue.'_failed';
                         $delayedQueue = $targetQueue.'_delayed';
 
-                        $channel->exchange_declare($targetExchange, 'topic', false, true, false);
+                        $channel->exchange_declare($targetExchange, $exchangeType, false, true, false);
                         $channel->exchange_declare($dlxExchange, 'topic', false, true, false);
 
                         $channel->queue_declare($dlxQueue, false, true, false, false);
@@ -112,9 +113,13 @@ class Consumer
                 foreach ($callbacks as $queue => $routes) {
                     $callback = function (AMQPMessage $msg) use ($routes, $channel, $queue) {
                         $payload = json_decode($msg->getBody(), true);
-                        $routingKey = $payload['event'] ?? $msg->getRoutingKey();
+                        $payload = is_array($payload) ? $payload : [];
+                        $routingKey = $msg->getRoutingKey() ?: ($payload['event'] ?? '');
 
                         $routeData = $routes[$routingKey] ?? null;
+                        $doneCacheKey = null;
+                        $processingCacheKey = null;
+                        $doneTtlSeconds = max(1, (int) config('micro-rabbitmq.features.idempotency_ttl_seconds', 86400));
 
                         if (config('micro-rabbitmq.features.tracing', true)) {
                             $traceId = $payload['trace_id'] ?? (string) Str::uuid();
@@ -123,11 +128,39 @@ class Consumer
 
                         if (config('micro-rabbitmq.features.idempotency', true)) {
                             $messageId = $payload['id'] ?? md5($msg->getBody());
-                            $cacheKey = 'micro_rabbit_msg_'.$messageId;
+                            $cachePrefix = 'micro_rabbit_msg_'.$messageId;
+                            $doneCacheKey = $cachePrefix.'_done';
+                            $processingCacheKey = $cachePrefix.'_processing';
+                            $processingTtlSeconds = max(1, (int) config('micro-rabbitmq.features.idempotency_processing_ttl_seconds', 300));
 
-                            if (Cache::has($cacheKey)) {
+                            if (Cache::has($doneCacheKey)) {
                                 $msg->ack();
                                 echo "[\033[36m".now()->format('Y-m-d H:i:s')."\033[0m] Skipped:    {$routingKey} - Dublikat!\n";
+                                Context::forget('trace_id');
+
+                                return;
+                            }
+
+                            if (! Cache::add($processingCacheKey, true, now()->addSeconds($processingTtlSeconds))) {
+                                $properties = [
+                                    'content_type' => 'application/json',
+                                    'delivery_mode' => AMQPMessage::DELIVERY_MODE_PERSISTENT,
+                                    'expiration' => '1000',
+                                ];
+
+                                if ($msg->has('application_headers')) {
+                                    $properties['application_headers'] = $msg->get('application_headers');
+                                }
+                                if ($msg->has('reply_to')) {
+                                    $properties['reply_to'] = $msg->get('reply_to');
+                                }
+                                if ($msg->has('correlation_id')) {
+                                    $properties['correlation_id'] = $msg->get('correlation_id');
+                                }
+
+                                $channel->basic_publish(new AMQPMessage($msg->getBody(), $properties), '', $queue.'_delayed');
+                                $msg->ack();
+                                echo "[\033[36m".now()->format('Y-m-d H:i:s')."\033[0m] Waiting:    {$routingKey} - Boshqa worker ishlayapti, 1s kechiktirildi.\n";
                                 Context::forget('trace_id');
 
                                 return;
@@ -147,6 +180,10 @@ class Consumer
                                 if ($config['hasRules']) {
                                     $validator = Validator::make($payload['data'] ?? [], $handlerInstance->rules());
                                     if ($validator->fails()) {
+                                        if ($processingCacheKey !== null) {
+                                            Cache::forget($processingCacheKey);
+                                        }
+
                                         $msg->nack(false);
                                         $errorList = json_encode($validator->errors()->messages());
                                         echo "[\033[31m".now()->format('Y-m-d H:i:s')."\033[0m] Invalid:    {$routingKey} - Qoidabuzar Data! -> {$errorList}\n";
@@ -168,14 +205,19 @@ class Consumer
                                 }
 
                                 $msg->ack();
-
-                                if (isset($cacheKey)) {
-                                    Cache::put($cacheKey, true, 86400);
+                                if ($doneCacheKey !== null) {
+                                    Cache::put($doneCacheKey, true, now()->addSeconds($doneTtlSeconds));
+                                }
+                                if ($processingCacheKey !== null) {
+                                    Cache::forget($processingCacheKey);
                                 }
 
                                 echo "[\033[32m".now()->format('Y-m-d H:i:s')."\033[0m] Processed:  {$routingKey}\n";
 
                             } catch (\Throwable $e) {
+                                if ($processingCacheKey !== null) {
+                                    Cache::forget($processingCacheKey);
+                                }
 
                                 $headers = [];
                                 if ($msg->has('application_headers')) {
@@ -219,7 +261,12 @@ class Consumer
                                 }
                             }
                         } else {
-                            $msg->ack();
+                            if ($processingCacheKey !== null) {
+                                Cache::forget($processingCacheKey);
+                            }
+
+                            $msg->nack(false);
+                            Log::warning("MicroRabbit route topilmadi va DLQ ga yuborildi: [{$routingKey}]");
                         }
 
                         Context::forget('trace_id');
@@ -231,7 +278,7 @@ class Consumer
 
                 while ($this->isConsuming && $channel->is_consuming()) {
                     try {
-                        $channel->wait(null, true, 5.0);
+                        $channel->wait(null, false, 5.0);
                     } catch (AMQPTimeoutException) {
                         // Timeout bo'lsa signal tekshiruvi uchun siklni davom ettiramiz
                     }
