@@ -35,6 +35,13 @@ class MicroRabbitFake
     }
 
     /**
+     * Real publish confirmlarini kutish metodi fake muhitida no-op bo'ladi.
+     */
+    public function flushPendingConfirms(): void
+    {
+    }
+
+    /**
      * 🛡 TEST ASSERTION: Xat rostdan ham jo'natilganini tekshirish
      */
     public function assertPublished(string $routingKey, $callback = null): void

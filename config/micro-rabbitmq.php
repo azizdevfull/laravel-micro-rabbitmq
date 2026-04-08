@@ -21,6 +21,8 @@ return [
         'idempotency_ttl_seconds' => env('MICRO_RABBITMQ_IDEMPOTENCY_TTL', 86400),
         'idempotency_processing_ttl_seconds' => env('MICRO_RABBITMQ_IDEMPOTENCY_PROCESSING_TTL', 300),
         'publish_timeout_seconds' => env('MICRO_RABBITMQ_PUBLISH_TIMEOUT', 5),
+        'publish_confirm_batch_size' => env('MICRO_RABBITMQ_PUBLISH_CONFIRM_BATCH', 1),
+        'publish_confirm_max_wait_ms' => env('MICRO_RABBITMQ_PUBLISH_CONFIRM_MAX_WAIT_MS', 10),
         'tracing' => env('MICRO_RABBITMQ_TRACING', true),     // Trace ID zanjiri
         // 'outbox' => env('MICRO_RABBITMQ_OUTBOX', false),     // Xatni otib unutish
         'outbox' => [
