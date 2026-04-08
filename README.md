@@ -70,6 +70,9 @@ Kutubxonani publish qilganingizdan so'ng, loyihangizda `config/micro-rabbitmq.ph
 * **`features.idempotency_ttl_seconds`**: Idempotency kaliti cache'da qancha vaqt yashashi (Default: `86400` soniya).
 * **`features.idempotency_processing_ttl_seconds`**: Worker ishlayotgan paytdagi lock qancha yashashi (Default: `300` soniya).
 * **`features.publish_timeout_seconds`**: Oddiy `publish()` broker tasdig'ini maksimal necha soniya kutishi (Default: `5`).
+* **`consumer.prefetch_count` / `MICRO_RABBITMQ_PREFETCH`**: Har bir consumer bir vaqtda nechta unacked xabar ushlashini belgilaydi. Throughputni oshiradi, lekin juda katta qiymat fairness va xotira sarfiga salbiy ta'sir qilishi mumkin.
+* **`features.publish_confirm_batch_size` / `MICRO_RABBITMQ_PUBLISH_CONFIRM_BATCH`**: Publisher broker confirm'ni har nechta xabardan keyin kutishini belgilaydi. Katta batch odatda publish tezligini oshiradi.
+* **`features.publish_confirm_max_wait_ms` / `MICRO_RABBITMQ_PUBLISH_CONFIRM_MAX_WAIT_MS`**: Batch to'lmagan bo'lsa ham necha ms dan keyin confirm flush bo'lishi. Kichik qiymat latency'ni tushiradi, katta qiymat throughput'ni oshirishi mumkin.
 * **`features.tracing`**: Barcha xatlarga Log zanjiri uchun yagona `trace_id` yopishtiriladi.
 * **`features.outbox.enabled`**: Transactional Outbox pattern'ni yoqadi. Xatlar to'g'ridan-to'g'ri havo orqali emas, Baza orqali kafolatli jo'natiladi.
 * **`features.outbox.max_attempts`**: RabbitMQ o'chib qolsa, Outbox worker xatni jo'natishga necha marta urinishini belgilaydi (Default: 3).
@@ -79,6 +82,14 @@ Kutubxonani publish qilganingizdan so'ng, loyihangizda `config/micro-rabbitmq.ph
 * **`retry.backoff_multiplier`**, **`retry.max_delay_ms`**, **`retry.jitter_ms`**: Retry kechikishining exponential backoff+jitter strategiyasi.
 * **`retry.non_retryable_exceptions`**: Qayta urinilmaydigan exception klasslari ro'yxati.
 * **`monitoring.*`**: Metrika cache'i va alert thresholdlari (`outbox backlog`, `blocked`, `DLQ size`, `publish timeout`) uchun sozlamalar.
+
+Production benchmarklar uchun amaliy boshlang'ich tuning:
+
+```env
+MICRO_RABBITMQ_PREFETCH=20
+MICRO_RABBITMQ_PUBLISH_CONFIRM_BATCH=50
+MICRO_RABBITMQ_PUBLISH_CONFIRM_MAX_WAIT_MS=10
+```
 
 ---
 
