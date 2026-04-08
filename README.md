@@ -1,8 +1,8 @@
 # 🐉 Laravel MicroRabbit
 
-**MicroRabbit** — bu Laravel mikroxizmatlari (Microservices) uchun yaratilgan, "Enterprise" darajasidagi o'zini-o'zi tiklovchi (Self-Healing) RabbitMQ event-bus kutubxonasi. 
+**MicroRabbit** — bu Laravel mikroxizmatlari (Microservices) uchun yaratilgan, "Enterprise" darajasidagi o'zini-o'zi tiklovchi (Self-Healing) RabbitMQ event-bus kutubxonasi.
 
-U shunchaki xabarlarni jo'natib qabul qilmaydi. U tarmoq uzilishlari, server qulashlari, dublikat xabarlar, zaharli ma'lumotlar (poison payloads) va qotib qolgan jarayonlardan tizimni 100% himoya qilish uchun mo'ljallangan qudratli yadroga ega.
+U shunchaki xabarlarni jo'natib qabul qilmaydi. U tarmoq uzilishlari, server qulashlari, dublikat xabarlar, zaharli ma'lumotlar (poison payloads) va qotib qolgan jarayonlar ta'sirini keskin kamaytirish uchun mo'ljallangan qudratli yadroga ega.
 
 ---
 
@@ -27,13 +27,13 @@ U shunchaki xabarlarni jo'natib qabul qilmaydi. U tarmoq uzilishlari, server qul
 Kutubxonani Composer orqali loyihangizga qo'shing:
 
 ```bash
-composer require azizdev/micro-rabbit
+composer require azizdevfull/laravel-micro-rabbitmq
 ```
 
 So'ngra kutubxona sozlamalari (`config`) va Outbox tizimi uchun migratsiyalarni loyihangizga ko'chirib oling:
 
 ```bash
-php artisan vendor:publish --tag="micro-rabbit-config"
+php artisan vendor:publish --tag="micro-rabbitmq-config"
 php artisan vendor:publish --tag="micro-rabbit-migrations"
 ```
 
@@ -230,6 +230,6 @@ test('buyurtma tasdiqlanganda xat otilishi kerak', function () {
 ## 💻 9. Konsol Komandalari
 
 * `php artisan micro:cache` — Barcha attributlarni topib, yashin tezligida ishlashi uchun keshga yozadi. Doim kod o'zgarganda urilishi shart.
+* `php artisan micro:consume --queue={queue}` — Event worker'ni ishga tushiradi. `--queue` berilmasa barcha topilgan navbatlarni tinglaydi.
 * `php artisan micro:outbox:work` — Outbox pattern yoqilgan bo'lsa, bazadan xatlarni olib uzluksiz RabbitMQ ga otib turuvchi asosiy dvigatel.
 * `php artisan micro:retry {queue}` — `_failed` (Qabriston) ga tushib qolgan xatlarni qaytadan ishlash uchun asosiy navbatga qaytaradi.
-```

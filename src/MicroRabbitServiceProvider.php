@@ -47,6 +47,10 @@ class MicroRabbitServiceProvider extends ServiceProvider
             $this->publishes([
                 __DIR__.'/../config/micro-rabbitmq.php' => config_path('micro-rabbitmq.php'),
             ], 'micro-rabbitmq-config');
+            // Backward compatibility: eski docsdagi tag bilan ham publish ishlasin
+            $this->publishes([
+                __DIR__.'/../config/micro-rabbitmq.php' => config_path('micro-rabbitmq.php'),
+            ], 'micro-rabbit-config');
 
         }
         if ($this->app->runningInConsole()) {

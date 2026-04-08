@@ -8,6 +8,7 @@ use Illuminate\Support\Facades\Context;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Validator;
 use Illuminate\Support\Str;
+use PhpAmqpLib\Exception\AMQPTimeoutException;
 use PhpAmqpLib\Message\AMQPMessage;
 use PhpAmqpLib\Wire\AMQPTable;
 
@@ -19,8 +20,6 @@ class Consumer
 
     public function consume(?string $specificQueue = null): void
     {
-        $channel = $this->connection->connect();
-
         $cachePath = App::basePath('bootstrap/cache/micro-events.php');
         $events = file_exists($cachePath) ? require $cachePath : [];
 
@@ -34,41 +33,10 @@ class Consumer
         $defaultQueue = env('MICRO_RABBITMQ_QUEUE', config('app.name').'_queue');
 
         $callbacks = [];
-        $declaredInfrastructure = [];
-
-        // 1. INFRATUZILMANI QURISH
+        // 1. Callback xaritasini oldindan tayyorlash
         foreach ($events as $event) {
             $targetExchange = $event['exchange'] ?? $defaultExchange;
             $targetQueue = $event['queue'] ?? $defaultQueue;
-            $infraKey = $targetExchange.'|'.$targetQueue;
-
-            if (! in_array($infraKey, $declaredInfrastructure)) {
-                $dlxExchange = $targetExchange.'_failed';
-                $dlxQueue = $targetQueue.'_failed';
-                $delayedQueue = $targetQueue.'_delayed';
-
-                $channel->exchange_declare($targetExchange, 'topic', false, true, false);
-                $channel->exchange_declare($dlxExchange, 'topic', false, true, false);
-
-                $channel->queue_declare($dlxQueue, false, true, false, false);
-                $channel->queue_bind($dlxQueue, $dlxExchange, '#');
-
-                $delayedArgs = new AMQPTable([
-                    'x-dead-letter-exchange' => $targetExchange,
-                    'x-dead-letter-routing-key' => $targetQueue,
-                    'x-message-ttl' => config('micro-rabbitmq.retry.delay_ms', 10000), // Default fallback
-                ]);
-                $channel->queue_declare($delayedQueue, false, true, false, false, false, $delayedArgs);
-
-                $args = new AMQPTable(['x-dead-letter-exchange' => $dlxExchange]);
-                $channel->queue_declare($targetQueue, false, true, false, false, false, $args);
-
-                $channel->queue_bind($targetQueue, $targetExchange, $targetQueue);
-
-                $declaredInfrastructure[] = $infraKey;
-            }
-
-            $channel->queue_bind($targetQueue, $targetExchange, $event['routing_key']);
 
             if ($specificQueue === null || $specificQueue === $targetQueue) {
                 // DIQQAT: Endi Class bilan birga uning tayyor Konfigini ham saqlab olamiz!
@@ -84,6 +52,13 @@ class Consumer
             }
         }
 
+        if (empty($callbacks)) {
+            $queueText = $specificQueue ? " [{$specificQueue}]" : '';
+            echo " [!] Ishlatish uchun topilgan callback yo'q{$queueText}.\n";
+
+            return;
+        }
+
         if (extension_loaded('pcntl')) {
             pcntl_async_signals(true);
             $shutdownHandler = function () {
@@ -96,133 +71,184 @@ class Consumer
         $mode = $specificQueue ? "Navbat: [{$specificQueue}]" : '[Barcha navbatlar]';
         echo " [*] Microservice Event Bus ishga tushdi {$mode}. Chiqish uchun CTRL+C bosing.\n";
 
-        // 2. YASHIN TEZLIGIDAGI WORKER
-        foreach ($callbacks as $queue => $routes) {
-            $callback = function (AMQPMessage $msg) use ($routes, $channel, $queue) {
-                $payload = json_decode($msg->getBody(), true);
-                $routingKey = $payload['event'] ?? $msg->getRoutingKey();
+        while ($this->isConsuming) {
+            try {
+                $channel = $this->connection->connect();
 
-                $routeData = $routes[$routingKey] ?? null;
+                // Broker restart bo'lsa ham navbat/infrastrukturani qayta tiklash uchun
+                $declaredInfrastructure = [];
+                foreach ($events as $event) {
+                    $targetExchange = $event['exchange'] ?? $defaultExchange;
+                    $targetQueue = $event['queue'] ?? $defaultQueue;
+                    $infraKey = $targetExchange.'|'.$targetQueue;
 
-                if (config('micro-rabbitmq.features.tracing', true)) {
-                    $traceId = $payload['trace_id'] ?? (string) Str::uuid();
-                    Context::add('trace_id', $traceId);
-                }
+                    if (! in_array($infraKey, $declaredInfrastructure, true)) {
+                        $dlxExchange = $targetExchange.'_failed';
+                        $dlxQueue = $targetQueue.'_failed';
+                        $delayedQueue = $targetQueue.'_delayed';
 
-                if (config('micro-rabbitmq.features.idempotency', true)) {
-                    $messageId = $payload['id'] ?? md5($msg->getBody());
-                    $cacheKey = 'micro_rabbit_msg_'.$messageId;
+                        $channel->exchange_declare($targetExchange, 'topic', false, true, false);
+                        $channel->exchange_declare($dlxExchange, 'topic', false, true, false);
 
-                    if (Cache::has($cacheKey)) {
-                        $msg->ack();
-                        echo "[\033[36m".now()->format('Y-m-d H:i:s')."\033[0m] Skipped:    {$routingKey} - Dublikat!\n";
-                        Context::forget('trace_id');
+                        $channel->queue_declare($dlxQueue, false, true, false, false);
+                        $channel->queue_bind($dlxQueue, $dlxExchange, '#');
 
-                        return;
+                        $delayedArgs = new AMQPTable([
+                            'x-dead-letter-exchange' => $targetExchange,
+                            'x-dead-letter-routing-key' => $targetQueue,
+                        ]);
+                        $channel->queue_declare($delayedQueue, false, true, false, false, false, $delayedArgs);
+
+                        $args = new AMQPTable(['x-dead-letter-exchange' => $dlxExchange]);
+                        $channel->queue_declare($targetQueue, false, true, false, false, false, $args);
+                        $channel->queue_bind($targetQueue, $targetExchange, $targetQueue);
+
+                        $declaredInfrastructure[] = $infraKey;
                     }
+
+                    $channel->queue_bind($targetQueue, $targetExchange, $event['routing_key']);
                 }
 
-                if ($routeData) {
-                    $handlerClass = $routeData['class'];
-                    $config = $routeData['config']; // Xotiradan tayyor raqamlarni olamiz!
+                foreach ($callbacks as $queue => $routes) {
+                    $callback = function (AMQPMessage $msg) use ($routes, $channel, $queue) {
+                        $payload = json_decode($msg->getBody(), true);
+                        $routingKey = $payload['event'] ?? $msg->getRoutingKey();
 
-                    $handlerInstance = app()->make($handlerClass);
+                        $routeData = $routes[$routingKey] ?? null;
 
-                    echo "[\033[33m".now()->format('Y-m-d H:i:s')."\033[0m] Processing: {$routingKey} -> {$handlerClass}\n";
+                        if (config('micro-rabbitmq.features.tracing', true)) {
+                            $traceId = $payload['trace_id'] ?? (string) Str::uuid();
+                            Context::add('trace_id', $traceId);
+                        }
 
-                    try {
-                        // Bojxona tekshiruvi ham tezlashdi (hasRules xotiradan keladi)
-                        if ($config['hasRules']) {
-                            $validator = Validator::make($payload['data'] ?? [], $handlerInstance->rules());
-                            if ($validator->fails()) {
-                                $msg->nack(false);
-                                $errorList = json_encode($validator->errors()->messages());
-                                echo "[\033[31m".now()->format('Y-m-d H:i:s')."\033[0m] Invalid:    {$routingKey} - Qoidabuzar Data! -> {$errorList}\n";
-                                Log::warning("MicroRabbit Validation Failed [{$routingKey}]: {$errorList}");
+                        if (config('micro-rabbitmq.features.idempotency', true)) {
+                            $messageId = $payload['id'] ?? md5($msg->getBody());
+                            $cacheKey = 'micro_rabbit_msg_'.$messageId;
+
+                            if (Cache::has($cacheKey)) {
+                                $msg->ack();
+                                echo "[\033[36m".now()->format('Y-m-d H:i:s')."\033[0m] Skipped:    {$routingKey} - Dublikat!\n";
                                 Context::forget('trace_id');
 
                                 return;
                             }
                         }
 
-                        $result = $handlerInstance->handle($payload['data'] ?? []);
+                        if ($routeData) {
+                            $handlerClass = $routeData['class'];
+                            $config = $routeData['config']; // Xotiradan tayyor raqamlarni olamiz!
 
-                        if ($msg->has('reply_to') && $msg->has('correlation_id')) {
-                            $replyMessage = new AMQPMessage(json_encode(['data' => $result]), [
-                                'correlation_id' => $msg->get('correlation_id'),
-                                'content_type' => 'application/json',
-                            ]);
-                            $channel->basic_publish($replyMessage, '', $msg->get('reply_to'));
-                        }
+                            $handlerInstance = app()->make($handlerClass);
 
-                        $msg->ack();
+                            echo "[\033[33m".now()->format('Y-m-d H:i:s')."\033[0m] Processing: {$routingKey} -> {$handlerClass}\n";
 
-                        if (isset($cacheKey)) {
-                            Cache::put($cacheKey, true, 86400);
-                        }
+                            try {
+                                // Bojxona tekshiruvi ham tezlashdi (hasRules xotiradan keladi)
+                                if ($config['hasRules']) {
+                                    $validator = Validator::make($payload['data'] ?? [], $handlerInstance->rules());
+                                    if ($validator->fails()) {
+                                        $msg->nack(false);
+                                        $errorList = json_encode($validator->errors()->messages());
+                                        echo "[\033[31m".now()->format('Y-m-d H:i:s')."\033[0m] Invalid:    {$routingKey} - Qoidabuzar Data! -> {$errorList}\n";
+                                        Log::warning("MicroRabbit Validation Failed [{$routingKey}]: {$errorList}");
+                                        Context::forget('trace_id');
 
-                        echo "[\033[32m".now()->format('Y-m-d H:i:s')."\033[0m] Processed:  {$routingKey}\n";
+                                        return;
+                                    }
+                                }
 
-                    } catch (\Throwable $e) {
+                                $result = $handlerInstance->handle($payload['data'] ?? []);
 
-                        $headers = [];
-                        if ($msg->has('application_headers')) {
-                            $appHeaders = $msg->get('application_headers');
-                            if ($appHeaders instanceof AMQPTable) {
-                                $headers = $appHeaders->getNativeData();
+                                if ($msg->has('reply_to') && $msg->has('correlation_id')) {
+                                    $replyMessage = new AMQPMessage(json_encode(['data' => $result]), [
+                                        'correlation_id' => $msg->get('correlation_id'),
+                                        'content_type' => 'application/json',
+                                    ]);
+                                    $channel->basic_publish($replyMessage, '', $msg->get('reply_to'));
+                                }
+
+                                $msg->ack();
+
+                                if (isset($cacheKey)) {
+                                    Cache::put($cacheKey, true, 86400);
+                                }
+
+                                echo "[\033[32m".now()->format('Y-m-d H:i:s')."\033[0m] Processed:  {$routingKey}\n";
+
+                            } catch (\Throwable $e) {
+
+                                $headers = [];
+                                if ($msg->has('application_headers')) {
+                                    $appHeaders = $msg->get('application_headers');
+                                    if ($appHeaders instanceof AMQPTable) {
+                                        $headers = $appHeaders->getNativeData();
+                                    }
+                                }
+
+                                $retryCount = $headers['x-retry-count'] ?? 0;
+
+                                // Konfigdagi dinamik chegaralarni ishlatamiz
+                                if ($config['isRetryEnabled'] && $retryCount < $config['maxRetries']) {
+                                    $cleanHeaders = new AMQPTable(['x-retry-count' => $retryCount + 1]);
+
+                                    $properties = [
+                                        'content_type' => 'application/json',
+                                        'delivery_mode' => AMQPMessage::DELIVERY_MODE_PERSISTENT,
+                                        'application_headers' => $cleanHeaders,
+                                        'expiration' => (string) $config['retryDelay'],
+                                    ];
+
+                                    if ($msg->has('reply_to')) {
+                                        $properties['reply_to'] = $msg->get('reply_to');
+                                    }
+                                    if ($msg->has('correlation_id')) {
+                                        $properties['correlation_id'] = $msg->get('correlation_id');
+                                    }
+
+                                    $newMessage = new AMQPMessage($msg->getBody(), $properties);
+
+                                    $channel->basic_publish($newMessage, '', $queue.'_delayed');
+                                    $msg->ack();
+
+                                    echo "[\033[35m".now()->format('Y-m-d H:i:s')."\033[0m] Retrying:   {$routingKey} - Urinish (".($retryCount + 1)."/{$config['maxRetries']}).\n";
+                                } else {
+                                    $msg->nack(false);
+                                    $reason = ! $config['isRetryEnabled'] ? "Retry o'chirilgan" : 'Limit tugadi';
+                                    echo "[\033[31m".now()->format('Y-m-d H:i:s')."\033[0m] Failed:     {$routingKey} - {$reason}! Qabristonga ketdi.\n";
+                                    Log::error("MicroRabbit Failed [{$routingKey}]: ".$e->getMessage());
+                                }
                             }
-                        }
-
-                        $retryCount = $headers['x-retry-count'] ?? 0;
-
-                        // Konfigdagi dinamik chegaralarni ishlatamiz
-                        if ($config['isRetryEnabled'] && $retryCount < $config['maxRetries']) {
-                            $cleanHeaders = new AMQPTable(['x-retry-count' => $retryCount + 1]);
-
-                            $properties = [
-                                'content_type' => 'application/json',
-                                'delivery_mode' => AMQPMessage::DELIVERY_MODE_PERSISTENT,
-                                'application_headers' => $cleanHeaders,
-                                'expiration' => (string) $config['retryDelay'],
-                            ];
-
-                            if ($msg->has('reply_to')) {
-                                $properties['reply_to'] = $msg->get('reply_to');
-                            }
-                            if ($msg->has('correlation_id')) {
-                                $properties['correlation_id'] = $msg->get('correlation_id');
-                            }
-
-                            $newMessage = new AMQPMessage($msg->getBody(), $properties);
-
-                            $channel->basic_publish($newMessage, '', $queue.'_delayed');
-                            $msg->ack();
-
-                            echo "[\033[35m".now()->format('Y-m-d H:i:s')."\033[0m] Retrying:   {$routingKey} - Urinish (".($retryCount + 1)."/{$config['maxRetries']}).\n";
                         } else {
-                            $msg->nack(false);
-                            $reason = ! $config['isRetryEnabled'] ? "Retry o'chirilgan" : 'Limit tugadi';
-                            echo "[\033[31m".now()->format('Y-m-d H:i:s')."\033[0m] Failed:     {$routingKey} - {$reason}! Qabristonga ketdi.\n";
-                            Log::error("MicroRabbit Failed [{$routingKey}]: ".$e->getMessage());
+                            $msg->ack();
                         }
-                    }
-                } else {
-                    $msg->ack();
+
+                        Context::forget('trace_id');
+                    };
+
+                    $channel->basic_qos(null, 1, null);
+                    $channel->basic_consume($queue, '', false, false, false, false, $callback);
                 }
 
-                Context::forget('trace_id');
-            };
+                while ($this->isConsuming && $channel->is_consuming()) {
+                    try {
+                        $channel->wait(null, true, 5.0);
+                    } catch (AMQPTimeoutException) {
+                        // Timeout bo'lsa signal tekshiruvi uchun siklni davom ettiramiz
+                    }
+                }
+            } catch (\Throwable $e) {
+                if (! $this->isConsuming) {
+                    break;
+                }
 
-            $channel->basic_qos(null, 1, null);
-            $channel->basic_consume($queue, '', false, false, false, false, $callback);
-        }
-
-        while ($this->isConsuming && $channel->is_consuming()) {
-            $channel->wait(null, true);
-            usleep(100000);
+                Log::error('MicroRabbit consumer reconnecting: '.$e->getMessage());
+                echo " [!] RabbitMQ ulanishi uzildi, 3 soniyadan keyin qayta ulaniladi...\n";
+                sleep(3);
+            } finally {
+                $this->connection->close();
+            }
         }
 
         echo "\n [✓] Worker xavfsiz tarzda o'chirildi.\n";
-        $this->connection->close();
     }
 }

@@ -69,9 +69,10 @@ class Publisher
 
         $response = null;
         $correlationId = (string) Str::uuid();
+        $consumerTag = null;
 
         // 1. Vaqtinchalik navbat (Reply Queue) ochamiz
-        [$replyQueue] = $channel->queue_declare('', false, false, true, false);
+        [$replyQueue] = $channel->queue_declare('', false, false, true, true);
 
         // 2. Javob kelganda ishlaydigan mantiq
         $callback = function (AMQPMessage $msg) use (&$response, $correlationId) {
@@ -80,7 +81,7 @@ class Publisher
             }
         };
 
-        $channel->basic_consume($replyQueue, '', false, true, false, false, $callback);
+        $consumerTag = $channel->basic_consume($replyQueue, '', false, true, false, false, $callback);
 
         // 3. Xatni jo'natamiz
         $targetExchange = config('micro-rabbitmq.exchange.name', 'micro_events');
@@ -105,8 +106,8 @@ class Publisher
 
         $channel->basic_publish($msg, $targetExchange, $routingKey);
 
-        // 4. 🛡 QAT'IY KUTISH (TIMEOUT) MANTIG'I
         try {
+            // 4. 🛡 QAT'IY KUTISH (TIMEOUT) MANTIG'I
             while (! $response) {
                 // Javobni kutamiz. Agar $timeoutSeconds ichida kelmasa Exception otadi!
                 $channel->wait(null, false, $timeoutSeconds);
@@ -114,10 +115,19 @@ class Publisher
         } catch (AMQPTimeoutException $e) {
             // Yashirin xatolikni dasturchi tushunadigan ochiq xatolikka aylantiramiz
             throw new \Exception("MicroRabbit RPC Timeout: [{$routingKey}] xizmatidan {$timeoutSeconds} soniya ichida javob kelmadi. Servis o'chgan yoki o'ta sekin ishlayapti.");
-        }
+        } finally {
+            if ($consumerTag !== null) {
+                try {
+                    $channel->basic_cancel($consumerTag);
+                } catch (\Throwable) {
+                }
+            }
 
-        // Ish bitgach, vaqtinchalik navbatni tozalab tashlaymiz
-        $channel->queue_delete($replyQueue);
+            try {
+                $channel->queue_delete($replyQueue);
+            } catch (\Throwable) {
+            }
+        }
 
         return $response['data'] ?? null;
     }
