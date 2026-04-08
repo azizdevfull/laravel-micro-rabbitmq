@@ -2,8 +2,10 @@
 
 namespace Azizdev\MicroRabbit\Tests\Unit;
 
+use Azizdev\MicroRabbit\Events\MetricRecorded;
 use Azizdev\MicroRabbit\Services\Metrics;
 use Azizdev\MicroRabbit\Tests\TestCase;
+use Illuminate\Support\Facades\Event;
 
 class MetricsTest extends TestCase
 {
@@ -52,5 +54,31 @@ class MetricsTest extends TestCase
         $this->assertSame(1, $metrics->get('dlq_sent', ['queue' => 'orders_failed']));
         $this->assertSame(2, $metrics->get('dlq_sent', ['queue' => 'payments_failed']));
     }
-}
 
+    public function test_events_are_dispatched_when_metric_is_recorded(): void
+    {
+        Event::fake([MetricRecorded::class]);
+
+        /** @var Metrics $metrics */
+        $metrics = $this->app->make(Metrics::class);
+        $metrics->increment('publish_success', 1, ['queue' => 'bench_main']);
+
+        Event::assertDispatched(MetricRecorded::class, function (MetricRecorded $event): bool {
+            return $event->metric === 'publish_success'
+                && $event->value === 1
+                && ($event->tags['queue'] ?? null) === 'bench_main';
+        });
+    }
+
+    public function test_disabled_monitoring_returns_defaults_without_mutation(): void
+    {
+        config()->set('micro-rabbitmq.monitoring.enabled', false);
+
+        /** @var Metrics $metrics */
+        $metrics = $this->app->make(Metrics::class);
+
+        $this->assertSame(0, $metrics->increment('anything'));
+        $this->assertSame(0, $metrics->gauge('anything_else', 55));
+        $this->assertSame(777, $metrics->get('missing_metric', [], 777));
+    }
+}

@@ -65,5 +65,49 @@ class RetryStrategyTest extends TestCase
         $this->assertFalse($strategy->shouldRetry($exception, $handlerConfig, 0));
         $this->assertStringContainsString('Qayta urinilmaydigan', $strategy->noRetryReason($exception, $handlerConfig, 0));
     }
-}
 
+    public function test_retry_is_disabled_when_handler_config_turns_it_off(): void
+    {
+        /** @var RetryStrategy $strategy */
+        $strategy = $this->app->make(RetryStrategy::class);
+
+        $handlerConfig = [
+            'isRetryEnabled' => false,
+            'maxRetries' => 10,
+            'retryDelay' => 1000,
+        ];
+
+        $this->assertFalse($strategy->shouldRetry(new RuntimeException('boom'), $handlerConfig, 0));
+        $this->assertSame("Retry o'chirilgan", $strategy->noRetryReason(new RuntimeException('boom'), $handlerConfig, 0));
+    }
+
+    public function test_retry_stops_after_max_retries_is_reached(): void
+    {
+        /** @var RetryStrategy $strategy */
+        $strategy = $this->app->make(RetryStrategy::class);
+
+        $handlerConfig = [
+            'isRetryEnabled' => true,
+            'maxRetries' => 2,
+            'retryDelay' => 1000,
+        ];
+
+        $this->assertTrue($strategy->shouldRetry(new RuntimeException('first'), $handlerConfig, 1));
+        $this->assertFalse($strategy->shouldRetry(new RuntimeException('done'), $handlerConfig, 2));
+        $this->assertSame('Limit tugadi', $strategy->noRetryReason(new RuntimeException('done'), $handlerConfig, 2));
+    }
+
+    public function test_next_delay_applies_jitter_within_configured_boundaries(): void
+    {
+        config()->set('micro-rabbitmq.retry.backoff_multiplier', 1.0);
+        config()->set('micro-rabbitmq.retry.max_delay_ms', 1000);
+        config()->set('micro-rabbitmq.retry.jitter_ms', 50);
+
+        /** @var RetryStrategy $strategy */
+        $strategy = $this->app->make(RetryStrategy::class);
+
+        $delay = $strategy->nextDelayMs(0, 100);
+        $this->assertGreaterThanOrEqual(100, $delay);
+        $this->assertLessThanOrEqual(150, $delay);
+    }
+}
