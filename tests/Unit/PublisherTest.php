@@ -3,6 +3,7 @@
 namespace Azizdev\MicroRabbit\Tests\Unit;
 
 use Azizdev\MicroRabbit\Models\MicroOutbox;
+use Azizdev\MicroRabbit\Services\CircuitBreaker;
 use Azizdev\MicroRabbit\Services\Metrics;
 use Azizdev\MicroRabbit\Services\Publisher;
 use Azizdev\MicroRabbit\Services\RabbitMQConnection;
@@ -199,6 +200,106 @@ class PublisherTest extends TestCase
         $this->expectException(\Exception::class);
         $this->expectExceptionMessage('MicroRabbit RPC Timeout');
         $publisher->request('bench.rpc', ['n' => 2], 1);
+    }
+
+    public function test_request_rejected_when_circuit_breaker_is_open(): void
+    {
+        config()->set('micro-rabbitmq.circuit_breaker.enabled', true);
+
+        $connection = $this->createMock(RabbitMQConnection::class);
+        $connection->expects($this->never())->method('connect');
+
+        $metrics = $this->createMock(Metrics::class);
+        $metrics->expects($this->once())
+            ->method('increment')
+            ->with('circuit_breaker_rejected', 1, ['routing_key' => 'get.user']);
+
+        $circuitBreaker = $this->createMock(CircuitBreaker::class);
+        $circuitBreaker->method('isAvailable')->with('get.user')->willReturn(false);
+
+        $publisher = new Publisher($connection, $metrics, $circuitBreaker);
+
+        $this->expectException(\RuntimeException::class);
+        $this->expectExceptionMessage('MicroRabbit Circuit Breaker');
+        $publisher->request('get.user', ['id' => 1]);
+    }
+
+    public function test_request_records_success_on_circuit_breaker(): void
+    {
+        $consumerCallback = null;
+        $sentCorrelationId = null;
+
+        $channel = $this->createMock(AMQPChannel::class);
+        $channel->method('queue_declare')->willReturn(['amq.gen-cb', 0, 0]);
+        $channel->method('basic_consume')->willReturnCallback(function (
+            string $queue, string $tag, bool $noLocal, bool $noAck,
+            bool $exclusive, bool $nowait, callable $callback
+        ) use (&$consumerCallback): string {
+            $consumerCallback = $callback;
+
+            return 'ctag-cb';
+        });
+        $channel->method('exchange_declare');
+        $channel->method('set_return_listener');
+        $channel->method('basic_publish')->willReturnCallback(function (AMQPMessage $message) use (&$sentCorrelationId): void {
+            $sentCorrelationId = $message->get('correlation_id');
+        });
+        $channel->method('wait')->willReturnCallback(function () use (&$consumerCallback, &$sentCorrelationId): void {
+            if (is_callable($consumerCallback)) {
+                $response = new AMQPMessage(json_encode(['data' => ['cb' => 'ok']]), [
+                    'correlation_id' => $sentCorrelationId,
+                ]);
+                $consumerCallback($response);
+            }
+        });
+        $channel->method('basic_cancel');
+        $channel->method('queue_delete');
+
+        $connection = $this->createMock(RabbitMQConnection::class);
+        $connection->method('connect')->willReturn($channel);
+
+        $metrics = $this->createMock(Metrics::class);
+        $metrics->method('increment');
+
+        $circuitBreaker = $this->createMock(CircuitBreaker::class);
+        $circuitBreaker->method('isAvailable')->willReturn(true);
+        $circuitBreaker->expects($this->once())->method('recordSuccess')->with('get.user');
+        $circuitBreaker->expects($this->never())->method('recordFailure');
+
+        $publisher = new Publisher($connection, $metrics, $circuitBreaker);
+        $result = $publisher->request('get.user', ['id' => 1]);
+
+        $this->assertSame(['cb' => 'ok'], $result);
+    }
+
+    public function test_request_records_failure_on_circuit_breaker_when_timeout(): void
+    {
+        $channel = $this->createMock(AMQPChannel::class);
+        $channel->method('queue_declare')->willReturn(['amq.gen-cb-fail', 0, 0]);
+        $channel->method('basic_consume')->willReturn('ctag-cb-fail');
+        $channel->method('exchange_declare');
+        $channel->method('set_return_listener');
+        $channel->method('basic_publish');
+        $channel->method('wait')->willThrowException(new AMQPTimeoutException('timeout'));
+        $channel->method('basic_cancel');
+        $channel->method('queue_delete');
+
+        $connection = $this->createMock(RabbitMQConnection::class);
+        $connection->method('connect')->willReturn($channel);
+
+        $metrics = $this->createMock(Metrics::class);
+        $metrics->method('increment');
+
+        $circuitBreaker = $this->createMock(CircuitBreaker::class);
+        $circuitBreaker->method('isAvailable')->willReturn(true);
+        $circuitBreaker->expects($this->once())->method('recordFailure')->with('get.user');
+        $circuitBreaker->expects($this->never())->method('recordSuccess');
+
+        $publisher = new Publisher($connection, $metrics, $circuitBreaker);
+
+        $this->expectException(\Exception::class);
+        $this->expectExceptionMessage('MicroRabbit RPC Timeout');
+        $publisher->request('get.user', ['id' => 1]);
     }
 
     public function test_request_throws_routing_error_when_broker_returns_message(): void

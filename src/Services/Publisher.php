@@ -28,7 +28,8 @@ class Publisher
 
     public function __construct(
         protected RabbitMQConnection $connection,
-        protected Metrics $metrics
+        protected Metrics $metrics,
+        protected ?CircuitBreaker $circuitBreaker = null
     ) {}
 
     public function __destruct()
@@ -118,6 +119,15 @@ class Publisher
      */
     public function request(string $routingKey, array $payload, int $timeoutSeconds = 5)
     {
+        // Circuit breaker: servis o'chiq bo'lsa darhol xato qaytaramiz (thread pool saqlanadi)
+        if ($this->circuitBreaker !== null && ! $this->circuitBreaker->isAvailable($routingKey)) {
+            $this->metrics->increment('circuit_breaker_rejected', 1, ['routing_key' => $routingKey]);
+            throw new \RuntimeException(
+                "MicroRabbit Circuit Breaker: [{$routingKey}] xizmati vaqtincha yopiq. ".
+                'Keyinroq urinib ko\'ring.'
+            );
+        }
+
         // Publish oqimidan qolgan pending confirmlar bo'lsa oldin tozalaymiz.
         $this->flushPendingConfirms();
 
@@ -180,10 +190,16 @@ class Publisher
                 // Javobni kutamiz. Agar $timeoutSeconds ichida kelmasa Exception otadi!
                 $channel->wait(null, false, $timeoutSeconds);
             }
+
+            $this->circuitBreaker?->recordSuccess($routingKey);
         } catch (AMQPTimeoutException $e) {
             // Yashirin xatolikni dasturchi tushunadigan ochiq xatolikka aylantiramiz
             $this->metrics->increment('rpc_timeout', 1, ['routing_key' => $routingKey]);
+            $this->circuitBreaker?->recordFailure($routingKey);
             throw new \Exception("MicroRabbit RPC Timeout: [{$routingKey}] xizmatidan {$timeoutSeconds} soniya ichida javob kelmadi. Servis o'chgan yoki o'ta sekin ishlayapti.");
+        } catch (\RuntimeException $e) {
+            $this->circuitBreaker?->recordFailure($routingKey);
+            throw $e;
         } finally {
             if ($consumerTag !== null) {
                 try {

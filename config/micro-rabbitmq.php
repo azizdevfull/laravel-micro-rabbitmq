@@ -56,6 +56,13 @@ return [
         ],
     ],
 
+    // RPC (request/reply) uchun Circuit Breaker
+    'circuit_breaker' => [
+        'enabled'         => env('MICRO_RABBITMQ_CIRCUIT_BREAKER', true),
+        'threshold'       => env('MICRO_RABBITMQ_CB_THRESHOLD', 5),   // Necha xatoda ochiladi
+        'timeout_seconds' => env('MICRO_RABBITMQ_CB_TIMEOUT', 30),    // Necha soniya ochiq turadi
+    ],
+
     'monitoring' => [
         'enabled' => env('MICRO_RABBITMQ_MONITORING', true),
         'cache_prefix' => env('MICRO_RABBITMQ_METRICS_PREFIX', 'micro_rabbit_metrics'),
