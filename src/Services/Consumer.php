@@ -139,6 +139,12 @@ class Consumer
                         if (config('micro-rabbitmq.features.tracing', true)) {
                             $traceId = $payload['trace_id'] ?? (string) Str::uuid();
                             Context::add('trace_id', $traceId);
+                            // Log::withContext — barcha Log:: chaqiruvlarida trace_id avtomatik ko'rinadi
+                            Log::withContext([
+                                'trace_id'    => $traceId,
+                                'queue'       => $queue,
+                                'routing_key' => $routingKey,
+                            ]);
                         }
 
                         if (config('micro-rabbitmq.features.idempotency', true)) {

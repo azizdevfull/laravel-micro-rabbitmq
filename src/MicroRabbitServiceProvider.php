@@ -7,6 +7,7 @@ use Azizdev\MicroRabbit\Console\Commands\OutboxWorkCommand;
 use Azizdev\MicroRabbit\Console\ConsumeCommand;
 use Azizdev\MicroRabbit\Console\HealthCommand;
 use Azizdev\MicroRabbit\Console\RetryCommand;
+use Azizdev\MicroRabbit\Services\CircuitBreaker;
 use Azizdev\MicroRabbit\Services\Metrics;
 use Azizdev\MicroRabbit\Services\Publisher;
 use Azizdev\MicroRabbit\Services\RabbitMQConnection;
@@ -36,12 +37,16 @@ class MicroRabbitServiceProvider extends ServiceProvider
         $this->app->singleton(RetryStrategy::class, function ($app) {
             return new RetryStrategy;
         });
+        $this->app->singleton(CircuitBreaker::class, function ($app) {
+            return new CircuitBreaker($app->make(Metrics::class));
+        });
 
         // Publisher'ni Facade uchun ulash
         $this->app->singleton('micro-rabbit', function ($app) {
             return new Publisher(
                 $app->make(RabbitMQConnection::class),
-                $app->make(Metrics::class)
+                $app->make(Metrics::class),
+                $app->make(CircuitBreaker::class)
             );
         });
     }
