@@ -15,10 +15,11 @@ U shunchaki xabarlarni jo'natib qabul qilmaydi. U tarmoq uzilishlari, server qul
     - [Atributlar nima qiladi?](#atributlar-nima-qiladi)
   - [📨 4. Xabar Jo'natish (Publish)](#-4-xabar-jonatish-publish)
   - [⏱ 5. RPC - Sinxron Javob Kutish](#-5-rpc---sinxron-javob-kutish)
-  - [🛡 6. Transactional Outbox Pattern](#-6-transactional-outbox-pattern)
-  - [🧱 7. Chidamlilik va Himoya (Fault Tolerance)](#-7-chidamlilik-va-himoya-fault-tolerance)
-  - [🧪 8. Test Yozish (Faking)](#-8-test-yozish-faking)
-  - [💻 9. Konsol Komandalari](#-9-konsol-komandalari)
+  - [⚡ 6. Circuit Breaker - Domino Qulashini To'xtatish](#-6-circuit-breaker---domino-qulashini-toxtatish)
+  - [🛡 7. Transactional Outbox Pattern](#-7-transactional-outbox-pattern)
+  - [🧱 8. Chidamlilik va Himoya (Fault Tolerance)](#-8-chidamlilik-va-himoya-fault-tolerance)
+  - [🧪 9. Test Yozish (Faking)](#-9-test-yozish-faking)
+  - [💻 10. Konsol Komandalari](#-10-konsol-komandalari)
 
 ---
 
@@ -73,7 +74,7 @@ Kutubxonani publish qilganingizdan so'ng, loyihangizda `config/micro-rabbitmq.ph
 * **`consumer.prefetch_count` / `MICRO_RABBITMQ_PREFETCH`**: Har bir consumer bir vaqtda nechta unacked xabar ushlashini belgilaydi. Throughputni oshiradi, lekin juda katta qiymat fairness va xotira sarfiga salbiy ta'sir qilishi mumkin.
 * **`features.publish_confirm_batch_size` / `MICRO_RABBITMQ_PUBLISH_CONFIRM_BATCH`**: Publisher broker confirm'ni har nechta xabardan keyin kutishini belgilaydi. Katta batch odatda publish tezligini oshiradi.
 * **`features.publish_confirm_max_wait_ms` / `MICRO_RABBITMQ_PUBLISH_CONFIRM_MAX_WAIT_MS`**: Batch to'lmagan bo'lsa ham necha ms dan keyin confirm flush bo'lishi. Kichik qiymat latency'ni tushiradi, katta qiymat throughput'ni oshirishi mumkin.
-* **`features.tracing`**: Barcha xatlarga Log zanjiri uchun yagona `trace_id` yopishtiriladi.
+* **`features.tracing`**: Yoqilgan bo'lsa, kelgan `trace_id` (yoki yangi UUID) `Context` va `Log::withContext()` orqali barcha log yozuvlariga avtomatik qo'shiladi. Handler ichida alohida hech narsa qilmasdan ELK/Loki da so'rovni oxirigacha kuzatish mumkin bo'ladi.
 * **`features.outbox.enabled`**: Transactional Outbox pattern'ni yoqadi. Xatlar to'g'ridan-to'g'ri havo orqali emas, Baza orqali kafolatli jo'natiladi.
 * **`features.outbox.max_attempts`**: RabbitMQ o'chib qolsa, Outbox worker xatni jo'natishga necha marta urinishini belgilaydi (Default: 3).
 * **`features.outbox.publish_timeout_seconds`**: Outbox relay broker tasdig'ini maksimal necha soniya kutishi (Default: `5`).
@@ -81,6 +82,9 @@ Kutubxonani publish qilganingizdan so'ng, loyihangizda `config/micro-rabbitmq.ph
 * **`paths`**: `micro:cache` qaysi papkalarni skan qilishini belgilaydi. Default: `[base_path('app')]`.
 * **`retry.backoff_multiplier`**, **`retry.max_delay_ms`**, **`retry.jitter_ms`**: Retry kechikishining exponential backoff+jitter strategiyasi.
 * **`retry.non_retryable_exceptions`**: Qayta urinilmaydigan exception klasslari ro'yxati.
+* **`circuit_breaker.enabled` / `MICRO_RABBITMQ_CIRCUIT_BREAKER`**: RPC uchun Circuit Breaker'ni yoqadi/o'chiradi (Default: `true`).
+* **`circuit_breaker.threshold` / `MICRO_RABBITMQ_CB_THRESHOLD`**: Nechta ketma-ket xatoda circuit ochiladi (Default: `5`).
+* **`circuit_breaker.timeout_seconds` / `MICRO_RABBITMQ_CB_TIMEOUT`**: Circuit ochiq turgan vaqt (soniyada). Bu vaqtdan keyin bitta "probe" request o'tkaziladi (Default: `30`).
 * **`monitoring.*`**: Metrika cache'i va alert thresholdlari (`outbox backlog`, `blocked`, `DLQ size`, `publish timeout`) uchun sozlamalar.
 
 Production benchmarklar uchun amaliy boshlang'ich tuning:
@@ -184,7 +188,43 @@ try {
 
 ---
 
-## 🛡 6. Transactional Outbox Pattern
+## ⚡ 6. Circuit Breaker - Domino Qulashini To'xtatish
+
+**Muammo:** `user-service` o'chib qoldi. Unga har bir RPC so'rov 5 soniya timeout bilan kutadi. Agar 100 ta concurrent so'rov bo'lsa — 100 × 5 soniya = server thread pool to'ladi va boshqa barcha xizmatlar ham ishlashdan to'xtaydi. Bu **Cascading Failure** (Domino qulashi).
+
+**MicroRabbit Yechimi:** Circuit Breaker. Belgilangan miqdorda xato yig'ilsa, tizim o'sha routing key uchun RPC so'rovlarni RabbitMQ ga umuman yubormasdan, **darhol** xato qaytaradi. Thread pool saqlanadi.
+
+```
+[CLOSED] → 5 xato → [OPEN] → 30 soniya → [HALF-OPEN] → muvaffaqiyat → [CLOSED]
+  ✅ Normal       ❌ Blokli          🔍 Sinov             ✅ Normal
+```
+
+```php
+use Azizdev\MicroRabbit\Facades\MicroRabbit;
+
+try {
+    $balance = MicroRabbit::request('get.user.balance', ['user_id' => 7], 5);
+
+} catch (\RuntimeException $e) {
+    // Circuit ochiq bo'lsa ham, timeout bo'lsa ham — bu catch ga tushadi
+    // $e->getMessage() da "Circuit Breaker" yoki "RPC Timeout" yozuvi bo'ladi
+    return response()->json(['error' => 'Balans xizmati vaqtincha mavjud emas'], 503);
+}
+```
+
+Circuit Breaker **avtomatik ishlaydi** — dasturchi hech narsa qo'shimcha qilmaydi. `.env` orqali sozlanadi:
+
+```env
+MICRO_RABBITMQ_CIRCUIT_BREAKER=true
+MICRO_RABBITMQ_CB_THRESHOLD=5   # 5 ta xatoda circuit ochiladi
+MICRO_RABBITMQ_CB_TIMEOUT=30    # 30 soniyadan keyin recovery probe o'tadi
+```
+
+> **Eslatma:** Circuit Breaker faqat `request()` (RPC) uchun ishlaydi. Oddiy `publish()` asinxron bo'lgani uchun unga circuit breaker kerak emas.
+
+---
+
+## 🛡 7. Transactional Outbox Pattern
 
 **Dahshatli ssenariy:** Mijozdan pulni yechdingiz, bazaga yozdingiz. Endi RabbitMQ ga xat otayotganingizda server interneti uzildi. Mijozning puli ketdi, lekin xizmat ko'rsatilmadi!
 
@@ -211,12 +251,14 @@ php artisan micro:outbox:work
 
 ---
 
-## 🧱 7. Chidamlilik va Himoya (Fault Tolerance)
+## 🧱 8. Chidamlilik va Himoya (Fault Tolerance)
 
 Kutubxona "Arvoh" xatolardan quyidagicha himoyalangan:
 1. **Idempotency:** RabbitMQ adashib bitta xatni 2 marta jo'natib yuborsa ham, Worker qorovuli xatning ID sini eslab qoladi va 2-martasida uni ignor qiladi.
 2. **Kutish Zali (Delayed Retry):** Kodingiz API ga ulana olmay qulasa, worker xatni asrash uchun uni maxsus `_delayed` navbatiga otadi. Xat u yerda masalan 10 soniya uxlaydi va yana asosiy navbatga qaytadi.
 3. **Qabriston (DLX - Dead Letter Exchange):** Agar xat 3 marta urinib ham xatolik beraversa, boshqa sog'lom xatlarga xalaqit bermasligi uchun u `_failed` navbatiga (Qabristonga) otib yuboriladi.
+4. **Circuit Breaker:** RPC orqali murojaat qilingan xizmat o'chib qolsa, belgilangan xato chegarasidan keyin so'rovlar darhol rad etiladi. Thread pool to'lib qolmaydi, bitta xizmatning o'lishi qolganlarni olib ketmaydi (qarang: [6-bo'lim](#-6-circuit-breaker---domino-qulashini-toxtatish)).
+5. **Distributed Tracing (Auto):** `MICRO_RABBITMQ_TRACING=true` bo'lsa, kelgan xabardagi `trace_id` avtomatik ravishda `Log::withContext()` orqali joriy handlerning barcha log yozuvlariga qo'shiladi. ELK/Loki da bitta so'rovni servisdan-servisga kuzatish uchun handler ichida hech narsa yozish shart emas.
 
 Dasturchi xatoni to'g'rilagach, qabristondagi xatlarni bitta komanda bilan yana hayotga qaytarishi mumkin:
 ```bash
@@ -225,7 +267,7 @@ php artisan micro:retry {navbat_nomi}
 
 ---
 
-## 🧪 8. Test Yozish (Faking)
+## 🧪 9. Test Yozish (Faking)
 
 MicroRabbit bilan Pest yoki PHPUnit orqali test yozish "Oltin Standart" darajasida. Test paytida haqiqiy RabbitMQ ga ulanib vaqt o'tkazmaysiz.
 
@@ -254,7 +296,7 @@ test('buyurtma tasdiqlanganda xat otilishi kerak', function () {
 
 ---
 
-## 💻 9. Konsol Komandalari
+## 💻 10. Konsol Komandalari
 
 * `php artisan micro:cache` — `paths` bo'yicha attributlarni topib, yashin tezligida ishlashi uchun keshga yozadi. Doim kod o'zgarganda urilishi shart.
 * `php artisan micro:consume --queue={queue}` — Event worker'ni ishga tushiradi. `--queue` berilmasa barcha topilgan navbatlarni tinglaydi.
