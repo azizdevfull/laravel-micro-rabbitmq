@@ -95,6 +95,38 @@ MICRO_RABBITMQ_PUBLISH_CONFIRM_BATCH=50
 MICRO_RABBITMQ_PUBLISH_CONFIRM_MAX_WAIT_MS=10
 ```
 
+### Realistic Benchmark Natijalari
+
+**Muhim:** Qisqa "burst" testlarda sun'iy yuqori raqamlar chiqadi. Quyidagi natijalar 5000–25000 xabarlik **sustained load** bilan o'lchangan (1 consumer, SQLite, `prefetch_count=1`):
+
+| Workload | 5 000 xabar | 10 000 | 15 000 | 20 000 | 25 000 |
+|---|---|---|---|---|---|
+| `light` (CPU only) | 238 eps | 211 | 219 | 211 | 215 |
+| `db` (INSERT) | 214 eps | 214 | 212 | 214 | 212 |
+| `db_read` (INSERT + SELECT) | 244 eps | 229 | 229 | 229 | 216 |
+
+**Asosiy xulosalar:**
+
+- **Haqiqiy bottleneck — `prefetch_count=1`, handler emas.** `light` va `db` workload orasida farq atigi ~3 eps. Sababi: `prefetch=1` bilan consumer har bir xabarni ACK qilmasdan keyingisini ololmaydi — bu RabbitMQ round-trip latency ceiling ni belgilaydi (~215 eps). Handler ichida DB query bo'lsa ham bo'lmasa ham natija bir xil.
+
+- **Kichik testlardagi yuqori raqamlarga ishonmang.** Burst rejimida (100–400 xabar) consumer tayyor xabarlarni oldindan o'qib, 900–1200 eps ko'rsatishi mumkin. Bu real sustained throughput emas.
+
+- **Throughputni oshirish:** `prefetch_count` va consumer worker sonini oshiring:
+
+```env
+MICRO_RABBITMQ_PREFETCH=20
+```
+
+```bash
+# 4 ta parallel consumer
+php artisan micro:consume &
+php artisan micro:consume &
+php artisan micro:consume &
+php artisan micro:consume &
+```
+
+`prefetch=20` + 4 consumer bilan taxminiy throughput: `215 × 4 × ~3 = ~2500 eps`. Aniq raqam uchun o'z muhitingizda o'lchang.
+
 ---
 
 ## 🎧 3. Xabarlarni Qabul Qilish (Consumer)
